@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from pathlib import Path
@@ -7,6 +8,7 @@ from typing import Optional
 import httpx
 
 from .config import settings
+from .firebase_store import upload_incident_sync
 from .models import HashVerificationResult, IncidentRecord, NearMissLog, TriggerConfig
 
 
@@ -165,6 +167,35 @@ class EvidenceVault:
             expected_manifest_sha256=record.manifest_sha256,
             computed_manifest_sha256=computed_manifest,
         )
+
+    async def sync_to_cloud(self, record: IncidentRecord) -> None:
+        """Mirror a sealed incident to every configured cloud vault."""
+        await asyncio.gather(
+            self.sync_to_firebase(record),
+            self.sync_to_supabase(record),
+            return_exceptions=True,
+        )
+
+    async def sync_to_firebase(self, record: IncidentRecord) -> bool:
+        if not settings.has_firebase:
+            return False
+        media: dict[str, bytes] = {}
+        for fname in [record.audio_file, record.video_file]:
+            if fname:
+                blob = self.read_media_bytes(fname)
+                if blob:
+                    media[fname] = blob
+        try:
+            result = await asyncio.to_thread(upload_incident_sync, record.model_dump(), media)
+        except Exception as exc:
+            result = {"synced": False, "error": str(exc)}
+        if not result:
+            return False
+        # Re-read so we don't clobber media/GPS attached while uploading.
+        latest = self.get_incident(record.id) or record
+        latest.extra = {**latest.extra, "firebase": result}
+        self.save_incident(latest)
+        return bool(result.get("synced"))
 
     async def sync_to_supabase(self, record: IncidentRecord) -> bool:
         if not settings.has_supabase:

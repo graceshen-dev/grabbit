@@ -24,13 +24,17 @@ class Settings(BaseSettings):
     esp32_base_url: str = ""
     esp32_ws_url: str = ""
 
-    default_lat: float = 43.4723
-    default_lon: float = -80.5449
+    default_lat: float = 43.4775
+    default_lon: float = -80.5489
     default_jurisdiction: str = "Waterloo, Ontario, Canada"
 
     supabase_url: str = ""
     supabase_service_key: str = ""
     supabase_bucket: str = "grabbit-evidence"
+
+    firebase_credentials_path: str = ""
+    firebase_storage_bucket: str = ""
+    firebase_project_id: str = ""
 
     enable_local_devices: bool = False
     audio_chunk_seconds: int = 6
@@ -46,6 +50,10 @@ class Settings(BaseSettings):
     def has_gemini_key(self) -> bool:
         key = (self.gemini_api_key or "").strip()
         return bool(key) and key != "your_gemini_api_key_here"
+
+    @property
+    def has_firebase(self) -> bool:
+        return bool(self.firebase_credentials_path.strip() and self.firebase_storage_bucket.strip())
 
     @property
     def has_supabase(self) -> bool:

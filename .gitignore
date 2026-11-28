@@ -25,3 +25,7 @@ frontend/tsconfig.tsbuildinfo
 .DS_Store
 Thumbs.db
 .vscode/
+
+# Firebase service account keys
+*-firebase-adminsdk-*.json
+serviceAccount*.json

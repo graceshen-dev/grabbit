@@ -258,12 +258,12 @@ class AudioVideoBridge:
         # Flush ephemeral rolling audio buffer from RAM into permanent Evidence Vault
         flushed_audio: Optional[bytes] = None
         flushed_mime = "audio/wav"
-        flushed_hint = matched_cue
+        flushed_hint = "" if trigger_source == "edge_impulse" else matched_cue
         if self._standby_chunks:
             latest = self._standby_chunks[-1]
             flushed_audio = latest.data
             flushed_mime = latest.mime_type
-            flushed_hint = latest.transcript_hint or matched_cue
+            flushed_hint = latest.transcript_hint or flushed_hint
             self._standby_chunks.clear()
         else:
             flushed_audio = synthesize_demo_wav(seconds=2.5, freq_hz=587.33)
@@ -273,7 +273,7 @@ class AudioVideoBridge:
 
         # Seal the incident immediately so the companion app can attach camera
         # video right away; slower Gemini + WebRouter enrichment runs after.
-        trigger_text = (flushed_hint or matched_cue or "").strip()
+        trigger_text = flushed_hint.strip()
         summary = f"Incident captured via {trigger_reason}."
         cues = (
             [

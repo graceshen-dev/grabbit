@@ -50,6 +50,8 @@ npm run dev
 ```
 Open `http://localhost:5173` in Chrome/Edge to use the Live Guard dashboard, connect your Wireless Mic + Logitech Webcam, test voice cues, and inspect SHA-256 verified legal packets.
 
+With the Live Guard microphone armed, the browser runs the Edge Impulse model from `grabbit-wasm-v2-impulse-#2.zip` locally. A sound window is classified only after a sudden volume spike sustained for at least 120 ms, about 12 dB above the recent background and at least −15 dBFS. High Alert requires `screams` to be the top prediction with at least 90% confidence. Microphone access requires localhost or HTTPS.
+
 ### 4. Run Backend Tests
 ```powershell
 cd backend

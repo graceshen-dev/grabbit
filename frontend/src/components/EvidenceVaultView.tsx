@@ -39,6 +39,7 @@ const PAGE = 8;
 const SYSTEM_CUES = new Set(["MANUAL_TRIGGER", "ESP32_HIGH_ALERT", "ACTIVE_HIGH_ALERT"]);
 
 const triggerLabel = (inc: IncidentRecord) => {
+  if (inc.trigger_source === "edge_impulse") return { text: `${inc.matched_cue} detected`, spoken: false };
   const spoken = inc.transcript_cues.find((c) => c.is_non_consent_cue && !SYSTEM_CUES.has(c.text));
   if (spoken) return { text: spoken.text, spoken: true };
   if (inc.matched_cue && !SYSTEM_CUES.has(inc.matched_cue)) return { text: inc.matched_cue, spoken: true };

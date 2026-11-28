@@ -6,7 +6,7 @@ from typing import Literal, Optional
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .audio_video_bridge import bridge
 from .config import settings
@@ -80,6 +80,7 @@ class Esp32EventRequest(BaseModel):
 class TriggerRequest(BaseModel):
     reason: str = "Manual tactile high-alert activation"
     source: str = "manual_button"
+    confidence: float = Field(default=1.0, ge=0, le=1)
 
 
 class StealthRequest(BaseModel):
@@ -228,15 +229,19 @@ async def esp32_event(req: Esp32EventRequest):
 
 @app.post("/api/hardware/trigger")
 async def trigger_high_alert(req: TriggerRequest):
+    is_sound_detection = req.source == "edge_impulse"
+    if is_sound_detection and req.reason != "screams":
+        raise HTTPException(status_code=422, detail="Unsupported High Alert sound")
+
     if hardware_manager.status.state == AlertState.HIGH_ALERT and bridge.active_incident_id:
         existing = vault.get_incident(bridge.active_incident_id)
         return {"hardware": hardware_manager.status, "incident": existing}
 
     inc = await bridge.activate_high_alert(
         trigger_source=req.source,
-        trigger_reason=req.reason,
-        matched_cue="MANUAL_TRIGGER",
-        confidence=1.0,
+        trigger_reason=f"Edge Impulse sound detection ({req.reason})" if is_sound_detection else req.reason,
+        matched_cue=req.reason if is_sound_detection else "MANUAL_TRIGGER",
+        confidence=req.confidence if is_sound_detection else 1.0,
     )
     await ws_hub.broadcast({"type": "incident_created", "incident": inc.model_dump()})
     return {"hardware": hardware_manager.status, "incident": inc}

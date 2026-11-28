@@ -19,6 +19,7 @@ import {
   Vibrate,
 } from "lucide-react";
 import { api } from "../api";
+import { listenForAlertSounds } from "../edgeImpulse";
 import { LocationMap } from "./LocationMap";
 import { ResourceList } from "./ResourceList";
 import type {
@@ -183,6 +184,7 @@ export const LiveGuardView: React.FC<Props> = ({
   const rafRef = useRef<number | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const armedRef = useRef(false);
+  const [standbyMic, setStandbyMic] = useState<MediaStream | null>(null);
   const latestTranscriptRef = useRef("");
   const instantFiredRef = useRef(false);
   const lastTriggerCheckMsRef = useRef(0);
@@ -484,6 +486,7 @@ export const LiveGuardView: React.FC<Props> = ({
     stopCameraAndRecorder();
     micStreamRef.current?.getTracks().forEach((t) => t.stop());
     micStreamRef.current = null;
+    setStandbyMic(null);
     setDeviceStatus("");
   }, [stopCameraAndRecorder, stopMicMeter, stopSpeechTranscription]);
 
@@ -498,6 +501,7 @@ export const LiveGuardView: React.FC<Props> = ({
         standbyLoopRef.current = null;
       }
       micStreamRef.current?.getTracks().forEach((t) => t.stop());
+      setStandbyMic(null);
 
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: micDeviceId ? { deviceId: { exact: micDeviceId } } : true,
@@ -505,6 +509,7 @@ export const LiveGuardView: React.FC<Props> = ({
       });
       micStreamRef.current = stream;
       startMicMeter(stream);
+      setStandbyMic(stream);
 
       const micLabel = stream.getAudioTracks()[0]?.label || "Influencer USB-C Mic";
       await api.updateSensors({ mic_connected: true, mic_source: micLabel });
@@ -597,6 +602,25 @@ export const LiveGuardView: React.FC<Props> = ({
   };
 
   const isAlert = hardware.state === "HIGH_ALERT";
+
+  useEffect(() => {
+    if (!armed || !standbyMic || isAlert) return;
+
+    const showSoundError = (error: unknown) => {
+      console.error("Edge Impulse sound detection", error);
+      setDeviceStatus("Sound detection could not start or send an alert.");
+    };
+
+    try {
+      return listenForAlertSounds(standbyMic, async ({ label, confidence }) => {
+        if (!armedRef.current || micStreamRef.current !== standbyMic) return;
+        await api.triggerHighAlert(label, "edge_impulse", confidence);
+        await onRefresh();
+      }, showSoundError);
+    } catch (error) {
+      showSoundError(error);
+    }
+  }, [armed, standbyMic, isAlert, onRefresh]);
 
   // Keep the newest known incident id for the video upload (the incident may
   // arrive a moment after the hardware flips to High Alert).

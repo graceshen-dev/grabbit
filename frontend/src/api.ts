@@ -36,10 +36,10 @@ export const api = {
 
   getState: () => jsonReq<AppSnapshot>("/api/state"),
 
-  triggerHighAlert: (reason = "Manual claw-clip trigger", source = "companion_button") =>
+  triggerHighAlert: (reason = "Manual claw-clip trigger", source = "companion_button", confidence?: number) =>
     jsonReq<{ hardware: HardwareStatus; incident: IncidentRecord }>("/api/hardware/trigger", {
       method: "POST",
-      body: JSON.stringify({ reason, source }),
+      body: JSON.stringify({ reason, source, confidence }),
     }),
 
   returnToStandby: () =>

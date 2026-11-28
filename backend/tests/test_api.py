@@ -39,6 +39,31 @@ def _isolate_vault(tmp_path: Path, monkeypatch):
     bridge._active_incident_id = None
 
 
+def test_only_edge_impulse_screams_use_high_alert_path(tmp_path: Path, monkeypatch):
+    _isolate_vault(tmp_path, monkeypatch)
+
+    with TestClient(app) as client:
+        for label in ("ambient talking", "glass breaking", "gunshots", "unknown"):
+            ignored = client.post("/api/hardware/trigger", json={"reason": label, "source": "edge_impulse"})
+            assert ignored.status_code == 422
+        assert client.get("/api/state").json()["hardware"]["state"] == "STANDBY"
+
+        payload = {"reason": "screams", "source": "edge_impulse", "confidence": 0.85}
+        response = client.post("/api/hardware/trigger", json=payload)
+        assert response.status_code == 200
+        alert = response.json()
+        assert alert["hardware"]["state"] == "HIGH_ALERT"
+        assert alert["hardware"]["camera_on"] is True
+        assert alert["hardware"]["mic_on"] is True
+        assert alert["incident"]["matched_cue"] == "screams"
+        assert alert["incident"]["confidence"] == 0.85
+        assert alert["incident"]["trigger_source"] == "edge_impulse"
+        assert not alert["incident"]["transcript_cues"]
+        duplicate = client.post("/api/hardware/trigger", json=payload)
+        assert duplicate.json()["incident"]["id"] == alert["incident"]["id"]
+        assert client.post("/api/hardware/standby").status_code == 200
+
+
 def test_esp32_modes_stealth_standby_and_high_alert(tmp_path: Path, monkeypatch):
     _isolate_vault(tmp_path, monkeypatch)
 

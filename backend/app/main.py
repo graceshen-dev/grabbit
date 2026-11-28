@@ -131,14 +131,24 @@ async def gemini_check():
     if not settings.has_gemini_key:
         return {"key_set": False, "message": "No GEMINI_API_KEY in .env (or it's still the placeholder)."}
 
-    client = _genai.Client(api_key=settings.gemini_api_key.strip())
+    from google.genai import types as _types
+
+    client = _genai.Client(api_key=settings.gemini_api_key.strip(), http_options=_types.HttpOptions(timeout=25_000))
 
     def ping(model: str) -> dict:
+        from concurrent.futures import ThreadPoolExecutor as _TPE, TimeoutError as _TE
+
+        pool = _TPE(max_workers=1)
         try:
-            res = client.interactions.create(model=model, input="Reply with the single word OK.")
+            fut = pool.submit(client.interactions.create, model=model, input="Reply with the single word OK.")
+            res = fut.result(timeout=20)
             return {"model": model, "ok": True, "reply": (res.output_text or "").strip()[:40]}
+        except _TE:
+            return {"model": model, "ok": False, "error": "No reply within 20s (model overloaded or slow). The app falls back to the fast model."}
         except Exception as exc:  # surface the real reason (bad key, unknown model, quota...)
             return {"model": model, "ok": False, "error": str(exc)[:300]}
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
 
     def available() -> list[str]:
         try:

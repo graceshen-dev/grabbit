@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import logging
+from concurrent.futures import ThreadPoolExecutor
+
 import base64
 import json
 import re
 from typing import Optional
 from google import genai
+from google.genai import types as genai_types
 from pydantic import BaseModel, Field
 
 from .config import settings
@@ -18,6 +22,11 @@ from .models import (
     TriggerEvaluation,
 )
 
+
+log = logging.getLogger("grabbit.gemini")
+GEMINI_CALL_TIMEOUT_S = 20   # analysis / legal synthesis
+TRIGGER_CALL_TIMEOUT_S = 8   # live trigger checks must stay snappy
+_GEMINI_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="gemini")
 
 # Unambiguous non-consent / distress phrases. These ALWAYS trigger High Alert,
 # regardless of sensitivity or activity context.
@@ -43,6 +52,11 @@ STRONG_DISTRESS_PATTERNS = [
     r"\bi do not consent\b",
     r"\bi don'?t consent\b",
     r"\bcall (?:the )?(?:police|911|cops)\b",
+    r"\bi (?:don'?t|do not) feel safe\b",
+    r"\b(?:keeps?|stop|quit) grabbing\b",
+    r"\bgrabbing (?:me\b|my (?:arm|wrist|hand|hair|neck|leg|waist|shoulder|body|chest|butt))",
+    r"\bwhere are you taking me\b",
+    r"\bi'?m scared\b",
 ]
 
 # Softer distress cues: trigger when they clear the sensitivity threshold.
@@ -120,8 +134,29 @@ class GeminiSafetyService:
         if not settings.has_gemini_key:
             return None
         if self._client is None:
-            self._client = genai.Client(api_key=settings.gemini_api_key.strip())
+            # Hard time limit: an overloaded model must never stall trigger detection.
+            self._client = genai.Client(
+                api_key=settings.gemini_api_key.strip(),
+                http_options=genai_types.HttpOptions(timeout=25_000),
+            )
         return self._client
+
+    def _interact(self, client: genai.Client, model: str, timeout: float | None = None, **kwargs):
+        """Call the requested model; if it's overloaded/unavailable/slow, fall back to the
+        fast trigger model so analysis still completes."""
+        candidates = [model] + ([settings.grabbit_trigger_model] if model != settings.grabbit_trigger_model else [])
+        last: Exception | None = None
+        for m in candidates:
+            try:
+                # The interactions endpoint can hang on overloaded models and ignores
+                # the client's HTTP timeout, so enforce our own deadline.
+                return _GEMINI_POOL.submit(client.interactions.create, model=m, **kwargs).result(
+                    timeout=timeout or GEMINI_CALL_TIMEOUT_S
+                )
+            except Exception as exc:  # 503 high demand, timeout, unknown model...
+                last = exc
+                log.warning("Gemini %s failed (%s); %s", m, str(exc)[:120], "falling back" if m != candidates[-1] else "giving up")
+        raise last  # type: ignore[misc]
 
     def _heuristic_eval(self, text: str, config: TriggerConfig) -> TriggerEvaluation:
         normalized = text.lower().strip()
@@ -244,6 +279,10 @@ class GeminiSafetyService:
         fallback_transcript: str = "",
     ) -> TriggerEvaluation:
         client = self._get_client()
+        if fallback_transcript.strip():
+            quick = self._heuristic_eval(fallback_transcript, config)
+            if quick.triggered:
+                return quick
         if client is None:
             return self._heuristic_eval(
                 fallback_transcript or "[Audio chunk captured in standby; set GEMINI_API_KEY for live audio inference]",
@@ -264,7 +303,9 @@ class GeminiSafetyService:
         )
 
         try:
-            interaction = client.interactions.create(
+            interaction = self._interact(
+                client,
+                timeout=TRIGGER_CALL_TIMEOUT_S,
                 model=settings.grabbit_trigger_model,
                 input=[
                     {"type": "text", "text": prompt},
@@ -294,9 +335,14 @@ class GeminiSafetyService:
             return res
 
     def evaluate_text_cue(self, utterance: str, config: TriggerConfig) -> TriggerEvaluation:
+        # Instant rules first: a clear call for help must never wait on a network round-trip.
+        quick = self._heuristic_eval(utterance, config)
         client = self._get_client()
-        if client is None:
-            return self._heuristic_eval(utterance, config)
+        if client is None or quick.triggered:
+            return quick
+        # Plain everyday speech with no distress cue at all: no need to ask Gemini.
+        if quick.trigger_type == "none" and quick.confidence < 0.1:
+            return quick
 
         prompt = (
             "You are Grabbit's real-time contextual trigger detector evaluating an incoming voice utterance "
@@ -308,7 +354,9 @@ class GeminiSafetyService:
             "Classify whether this should trigger HIGH_ALERT, log as a near_miss, or stay STANDBY."
         )
         try:
-            interaction = client.interactions.create(
+            interaction = self._interact(
+                client,
+                timeout=TRIGGER_CALL_TIMEOUT_S,
                 model=settings.grabbit_trigger_model,
                 input=prompt,
                 response_format={
@@ -359,7 +407,8 @@ class GeminiSafetyService:
                 "weakening genuine non-consent detection."
             )
             try:
-                interaction = client.interactions.create(
+                interaction = self._interact(
+                    client,
                     model=settings.grabbit_analysis_model,
                     input=prompt,
                     response_format={
@@ -428,7 +477,8 @@ class GeminiSafetyService:
                 "Return strict JSON with summary and timestamped cues."
             )
             try:
-                interaction = client.interactions.create(
+                interaction = self._interact(
+                    client,
                     model=settings.grabbit_analysis_model,
                     input=[
                         {"type": "text", "text": prompt},
@@ -491,7 +541,8 @@ class GeminiSafetyService:
         )
 
         try:
-            interaction = client.interactions.create(
+            interaction = self._interact(
+                client,
                 model=settings.grabbit_analysis_model,
                 input=prompt,
                 response_format={

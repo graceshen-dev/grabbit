@@ -338,11 +338,6 @@ async def set_stealth(req: StealthRequest):
     return await hardware_manager.set_stealth(req.enabled)
 
 
-@app.post("/api/hardware/buzz")
-async def buzz_haptic():
-    return await hardware_manager.pulse_haptic()
-
-
 @app.post("/api/hardware/sensors")
 async def update_sensors(req: SensorsRequest):
     return await hardware_manager.update_sensors(

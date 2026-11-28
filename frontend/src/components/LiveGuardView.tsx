@@ -17,7 +17,6 @@ import {
   RotateCw,
   Send,
   ShieldCheck,
-  Vibrate,
 } from "lucide-react";
 import { api } from "../api";
 import { LocationMap } from "./LocationMap";
@@ -823,7 +822,7 @@ export const LiveGuardView: React.FC<Props> = ({
           <div className="control-row">
             <div className="control-text">
               <span className="control-label" id="ctl-stealth">Stealth</span>
-              <span className="control-hint">Clip won't light up or vibrate</span>
+              <span className="control-hint">Clip's light stays off so it can't be noticed</span>
             </div>
             <button
               className="switch"
@@ -836,9 +835,6 @@ export const LiveGuardView: React.FC<Props> = ({
         </div>
 
         <div className="home-links">
-          <button className="text-link" disabled={hardware.stealth_mode} onClick={() => api.buzzHaptic().then(onRefresh)}>
-            <Vibrate size={14} /> {hardware.vibrating ? "Buzzing…" : "Test buzz"}
-          </button>
           {lastIncident && (
             <button className="text-link" onClick={() => onOpenVault(lastIncident.id)}>
               Last record ·{" "}

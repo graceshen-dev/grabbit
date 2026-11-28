@@ -34,8 +34,6 @@ def _isolate_vault(tmp_path: Path, monkeypatch):
     hardware_manager.status.led_color = "GREEN"
     hardware_manager.status.mic_on = True
     hardware_manager.status.camera_on = False
-    hardware_manager.status.vibrating = False
-    hardware_manager.status.haptic_active = False
     bridge._active_incident_id = None
 
 
@@ -50,28 +48,21 @@ def test_esp32_modes_stealth_standby_and_high_alert(tmp_path: Path, monkeypatch)
         assert state["hardware"]["mic_on"] is True
         assert state["hardware"]["camera_on"] is False
 
-        # 2. ESP32 sends stealth -> no glow, no vibration (buzz is also muted)
+        # 2. ESP32 sends stealth -> no glow
         st = client.post("/api/hardware/esp32-event", json={"mode": "stealth"}).json()
         assert st["stealth_mode"] is True
         assert st["led_color"] == "OFF"
-        assert st["vibrating"] is False
-        assert st["haptic_active"] is False
 
-        buzz_in_stealth = client.post("/api/hardware/buzz").json()
-        assert buzz_in_stealth["vibrating"] is False
-
-        # 3. ESP32 sends high-alert while stealth -> camera & mic ON, still no glow/vibration
+        # 3. ESP32 sends high-alert while stealth -> camera & mic ON, still no glow
         ha_stealth = client.post("/api/hardware/esp32-event", json={"mode": "high-alert"}).json()
         assert ha_stealth["state"] == "HIGH_ALERT"
         assert ha_stealth["camera_on"] is True
         assert ha_stealth["mic_on"] is True
         assert ha_stealth["led_color"] == "OFF"
-        assert ha_stealth["vibrating"] is False
 
-        # 4. Disable stealth while in high-alert -> red glow + vibrating
+        # 4. Disable stealth while in high-alert -> red glow
         ha_loud = client.post("/api/hardware/stealth", json={"enabled": False}).json()
         assert ha_loud["led_color"] == "RED"
-        assert ha_loud["vibrating"] is True
 
         # Verify messages were dispatched on high-alert
         incidents = client.get("/api/incidents").json()
@@ -112,7 +103,6 @@ def test_standby_near_miss_calibration_and_voice_trigger(tmp_path: Path, monkeyp
         assert tdata["hardware"]["state"] == "HIGH_ALERT"
         assert tdata["hardware"]["led_color"] == "RED"
         assert tdata["hardware"]["camera_on"] is True
-        assert tdata["hardware"]["vibrating"] is True
         incident = tdata["incident"]
         assert incident is not None
         assert len(incident["dispatched_messages"]) >= 1
@@ -194,3 +184,11 @@ def test_esp32_ble_panic_event_creates_incident(tmp_path, monkeypatch):
     assert incs[0]["trigger_reason"] == "Panic button held on the clip"
     res = client.post("/api/hardware/esp32-event", json={"state": "STANDBY", "stealth": True, "source": "esp32_ble_panic"})
     assert res.json()["state"] == "STANDBY" and res.json()["stealth_mode"] is True
+
+
+def test_buzzer_is_gone(tmp_path, monkeypatch):
+    _isolate_vault(tmp_path, monkeypatch)
+    client = TestClient(app)
+    assert client.post("/api/hardware/buzz").status_code in (404, 405)
+    hw = client.get("/api/hardware/status").json()
+    assert not {"vibrating", "haptic_active", "haptic_pulse_count"} & hw.keys()

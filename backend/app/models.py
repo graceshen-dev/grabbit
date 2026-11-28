@@ -27,9 +27,6 @@ class HardwareStatus(BaseModel):
     state: AlertState = AlertState.STANDBY
     stealth_mode: bool = False
     led_color: Literal["GREEN", "RED", "OFF"] = "GREEN"
-    haptic_active: bool = False
-    vibrating: bool = False
-    haptic_pulse_count: int = 0
     esp32_connected: bool = False
     esp32_mode: Literal["PHYSICAL", "DIGITAL_TWIN"] = "DIGITAL_TWIN"
     esp32_base_url: str = ""

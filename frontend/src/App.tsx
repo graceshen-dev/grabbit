@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Archive, Bluetooth, BluetoothConnected, Camera, CloudOff, Home, MapPin, Mic, Settings, Vibrate, Wifi } from "lucide-react";
+import { Archive, Bluetooth, BluetoothConnected, Camera, CloudOff, Home, MapPin, Mic, Settings, Wifi } from "lucide-react";
 import { api } from "./api";
 import { CalibrationView } from "./components/CalibrationView";
 import { EvidenceVaultView } from "./components/EvidenceVaultView";
@@ -165,13 +165,6 @@ export const App: React.FC = () => {
                   <span className={`ind-led ${hw.led_color}`} />
                 </span>
                 <span
-                  className={`ind ${hw.stealth_mode ? "off" : hw.vibrating ? "hot" : ""}`}
-                  title={hw.stealth_mode ? "Vibration off (stealth)" : "Vibration ready"}
-                  aria-label={hw.stealth_mode ? "Vibration off" : "Vibration ready"}
-                >
-                  <Vibrate size={14} />
-                </span>
-                <span
                   className={`ind ${capture.mic ? "live" : "off"}`}
                   title={capture.mic ? "Microphone listening" : "Microphone off"}
                   aria-label={capture.mic ? "Microphone listening" : "Microphone off"}
@@ -204,6 +197,13 @@ export const App: React.FC = () => {
                   <strong>Can't reach Grabbit</strong>
                   {error}
                 </div>
+              </div>
+            )}
+
+            {!snapshot && !error && (
+              <div className="app-loading" role="status">
+                <img src="/logo.svg" alt="" aria-hidden="true" />
+                <span>Connecting to Grabbit…</span>
               </div>
             )}
 

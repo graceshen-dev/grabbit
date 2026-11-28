@@ -29,9 +29,8 @@ Most personal safety devices focus solely on live SOS alerts or physical deterre
 |  [ Hair Claw Clip + Wireless Mic ] ---> [ USB-C Dock / Edge Gateway ]       |
 |                                                                             |
 |  [ ESP32 Breadboard Hub ] <=== BLE / HTTP ===> [ Companion Web App ]        |
-|    |-- Tactile Push Button (GPIO 13)                                        |
-|    |-- Green/Red RGB Status LED (GPIO 25/26/27 + Stealth Mode)              |
-|    +-- Coin Vibration Motor (GPIO 14)                                       |
+|    |-- Mode Button (GPIO 32) + Panic Button (GPIO 33)                       |
+|    +-- Green / Red Status LEDs (GPIO 26 / 27, dark in Stealth Mode)         |
 +-----------------------------------------------------------------------------+
                                       |
                                       v
@@ -60,7 +59,7 @@ Most personal safety devices focus solely on live SOS alerts or physical deterre
 
 | Layer | Directory | Core Components | Key Capabilities |
 | :--- | :--- | :--- | :--- |
-| **Wearable & Control Hub** | `firmware/` | Hair claw clip, wireless mic transmitter, ESP32 (`grabbit_esp32.ino`), RGB LED, vibration motor | Tactile trigger, Stealth Mode (LEDs and motor dark), hardware confirmation buzz, plus a built-in **Virtual ESP32 Digital Twin** |
+| **Wearable & Control Hub** | `firmware/` | Hair claw clip, wireless mic transmitter, ESP32 (`hardware/main`), green/red LEDs, mode + panic buttons | Panic button trigger over Bluetooth, Stealth Mode (LEDs dark), plus a built-in **Virtual ESP32 Digital Twin** |
 | **Edge & Cloud Backend** | `backend/` | FastAPI, Edge Impulse classifier, Gemini API (`google-genai`), Nimble WebRouter, Supabase | Ephemeral RAM buffer, non-verbal threat detection, contextual safe-word analysis, and cryptographic SHA-256 manifests |
 | **Companion Web App** | `frontend/` | React / Vite minimalistic pastel purple and butter-yellow interface | Live Guard radar, browser mic and Logitech webcam bridge, Calibration Studio, and Evidence Vault viewer |
 
@@ -79,7 +78,7 @@ Hardware state transitions between the ESP32 and Companion App use a compact 4-b
 | Byte | Field | Values |
 | :--- | :--- | :--- |
 | `0` | **Mode** | `0` = Stealth-Off, `1` = Standby (Listening), `2` = High Alert (Recording) |
-| `1` | **Stealth Flag** | `0` = LEDs and vibration active, `1` = LEDs and vibration dark |
+| `1` | **Stealth Flag** | `0` = LEDs on, `1` = LEDs dark |
 | `2` | **Source** | `0` = Boot, `1` = MODE button, `2` = PANIC button, `3` = App / Edge AI |
 | `3` | **Sequence** | Rolling `0-255` counter incrementing on each state transition |
 

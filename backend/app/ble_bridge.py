@@ -85,9 +85,12 @@ class ClipBridge:
     # ---- status reporting -------------------------------------------------
     async def report(self, state: str, device: str = "", error: str = "", packet: str = "") -> None:
         key = (state, device, error, packet)
-        if key == getattr(self, "_last_report", None):
+        now = asyncio.get_running_loop().time()
+        # Skip repeats, but re-send every 10 s so a restarted gateway relearns the link state.
+        if key == getattr(self, "_last_report", None) and now - getattr(self, "_last_report_at", 0) < 10:
             return
         self._last_report = key
+        self._last_report_at = now
         try:
             await self.http.post(
                 "/api/ble/status",
@@ -199,7 +202,12 @@ class ClipBridge:
                         STATUS_UUID, lambda _s, data: asyncio.create_task(self.handle_packet(data))
                     )
                     await self.handle_packet(await client.read_gatt_char(STATUS_UUID), initial=True)
-                    await disconnected.wait()
+                    while not disconnected.is_set():
+                        try:
+                            await asyncio.wait_for(disconnected.wait(), timeout=10)
+                        except asyncio.TimeoutError:
+                            last = (getattr(self, "_last_report", None) or ("", "", "", ""))[3]
+                            await self.report("connected", device.name or DEVICE_NAME, packet=last)
             except Exception as exc:
                 log.warning("Clip connection error: %s", exc)
                 await self.report("error", device.name or DEVICE_NAME, error=str(exc)[:200])

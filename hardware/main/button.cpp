@@ -59,9 +59,19 @@ void buttonsUpdate(){
 
   updateButton(bPanic, pressed, released);
 
+  // High alert: tap the panic button TAP_COUNT times within TAP_WINDOW_MS,
+  // or hold it for PANIC_HOLD_MS (works even if your hands are shaking).
   if (pressed && modeGet() != MODE_HIGH_ALERT){
     if (registerTap(millis())){
       bPanic.longFired = true;
+      modeSet(MODE_HIGH_ALERT, SRC_PANIC_BTN);
+    }
+  }
+
+  if (bPanic.stable && !bPanic.longFired && modeGet() != MODE_HIGH_ALERT){
+    if (millis() - bPanic.pressStart >= PANIC_HOLD_MS){
+      bPanic.longFired = true;
+      tapN = 0;
       modeSet(MODE_HIGH_ALERT, SRC_PANIC_BTN);
     }
   }

@@ -41,7 +41,7 @@ export const HardwarePanel: React.FC<Props> = ({ hardware, onRefresh }) => {
                     : `${hardware.ble_device || "SafetyClip"} over Bluetooth`
                   : hardware.ble_state === "error"
                   ? hardware.ble_error
-                  : "Turn the clip on. Hold the yellow button 1.5s for an alert."}
+                  : "Turn the clip on. Tap the yellow button 3 times (or hold it) for an alert."}
               </span>
             </div>
           </div>

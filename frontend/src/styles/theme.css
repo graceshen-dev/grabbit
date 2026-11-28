@@ -887,3 +887,7 @@ button.chip:hover { border-color: var(--ink-3); }
 .rot-time { font-size: 0.7rem; white-space: nowrap; opacity: 0.9; }
 
 .brand-logo { width: 34px; height: 34px; display: block; margin: -4px -2px 0 -4px; }
+
+/* First load, before the backend answers */
+.app-loading { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-height: 60%; padding-top: 120px; color: var(--ink-3); font-size: 0.86rem; }
+.app-loading img { width: 56px; height: 56px; animation: blinkSoft 1.6s ease-in-out infinite; }

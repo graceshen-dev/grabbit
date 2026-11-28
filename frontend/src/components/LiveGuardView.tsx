@@ -1,33 +1,53 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
+  Archive,
   Camera,
-  Cpu,
+  CameraOff,
+  ChevronDown,
+  ChevronRight,
+  Crosshair,
   EyeOff,
+  Lock,
   MapPin,
   Mic,
-  ShieldAlert,
+  MicOff,
+  Minimize2,
+  Send,
   ShieldCheck,
   Vibrate,
 } from "lucide-react";
 import { api } from "../api";
+import { LocationMap } from "./LocationMap";
 import type {
   GpsPoint,
   HardwareStatus,
   IncidentRecord,
+  PlaceInfo,
   StandbyBufferStatus,
   TriggerConfig,
   TriggerEvaluation,
 } from "../types";
 
+export type GuardSection = "home" | "listen" | "map";
+export type GpsStatus = "live" | "pending" | "denied" | "unsupported";
+
 interface Props {
+  section: GuardSection | null;
   hardware: HardwareStatus;
   gps: GpsPoint;
+  place: PlaceInfo | null;
+  gpsStatus: GpsStatus;
   buffer: StandbyBufferStatus;
   config: TriggerConfig;
   activeIncident: IncidentRecord | null;
+  lastIncident: IncidentRecord | null;
   lastEval: TriggerEvaluation | null;
   onRefresh: () => Promise<void>;
   onOpenVault: (incidentId?: string) => void;
+  onNavigate: (section: GuardSection) => void;
+  onRequestLocation: () => void;
+  onCaptureChange?: (state: { mic: boolean; camera: boolean }) => void;
 }
 
 interface SpeechRecognitionEventLike {
@@ -60,24 +80,58 @@ interface TranscriptEntry {
 }
 
 const PRESET_GPS = [
-  { label: "Waterloo", lat: 43.4723, lon: -80.5449, jurisdiction: "Waterloo, Ontario, Canada" },
+  { label: "Accelerator Centre", lat: 43.4775, lon: -80.5489, jurisdiction: "Waterloo, Ontario, Canada" },
   { label: "Toronto", lat: 43.6532, lon: -79.3832, jurisdiction: "Toronto, Ontario, Canada" },
 ];
 
+// Mirrors the backend's always-trigger phrases so we can act on words *while*
+// they're being spoken, instead of waiting for the recogniser's end-of-sentence pause.
+const INSTANT_DISTRESS = new RegExp(
+  [
+    "\\b(help|stop|no)\\b[\\s,!.]+\\1\\b",
+    "\\bhelp me\\b",
+    "\\b(some|any)(one|body) help\\b",
+    "\\bstop (it|that|touching me)\\b",
+    "\\bplease stop\\b",
+    "\\bi said no\\b",
+    "\\bno means no\\b",
+    "\\blet (me )?go\\b",
+    "\\bget (off|away from) me\\b",
+    "\\bget your hands off\\b",
+    "\\bdon'?t touch me\\b",
+    "\\bleave me alone\\b",
+    "\\bback off\\b",
+    "\\byou'?re hurting me\\b",
+    "\\bi don'?t (want|consent)\\b",
+    "\\bcall (the )?(police|911|cops)\\b",
+  ].join("|"),
+  "i"
+);
+
 const BAR_WEIGHTS = [0.5, 0.72, 0.9, 1.0, 0.85, 1.0, 0.76, 0.95, 1.0, 0.82, 0.94, 0.7, 0.88, 0.96, 0.68, 0.52];
 
+const fmtElapsed = (ms: number) => {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+};
+
 export const LiveGuardView: React.FC<Props> = ({
+  section,
   hardware,
   gps,
+  place,
+  gpsStatus,
   buffer,
   config,
   activeIncident,
+  lastIncident,
   lastEval,
   onRefresh,
   onOpenVault,
+  onNavigate,
+  onRequestLocation,
+  onCaptureChange,
 }) => {
-  const [esp32Input, setEsp32Input] = useState(hardware.esp32_base_url);
-  const [utterance, setUtterance] = useState("");
   const [busy, setBusy] = useState(false);
 
   // Device bridge state
@@ -87,7 +141,7 @@ export const LiveGuardView: React.FC<Props> = ({
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedMicId, setSelectedMicId] = useState("");
   const [selectedCamId, setSelectedCamId] = useState("");
-  const [deviceStatus, setDeviceStatus] = useState("Tap Start Mic & Cam to enable USB-C Mic + Logitech Cam");
+  const [deviceStatus, setDeviceStatus] = useState("");
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
 
   // Live microphone audio level sensor (16 bars)
@@ -98,7 +152,13 @@ export const LiveGuardView: React.FC<Props> = ({
   const [interimText, setInterimText] = useState("");
   const [transcriptFeed, setTranscriptFeed] = useState<TranscriptEntry[]>([]);
 
+  // Full-screen alert mode
+  const [alertMinimized, setAlertMinimized] = useState(false);
+  const [alertStartedAt, setAlertStartedAt] = useState<number | null>(null);
+  const [now, setNow] = useState(Date.now());
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const overlayVideoRef = useRef<HTMLVideoElement | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const alertStreamRef = useRef<MediaStream | null>(null);
   const standbyLoopRef = useRef<number | null>(null);
@@ -110,11 +170,17 @@ export const LiveGuardView: React.FC<Props> = ({
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const armedRef = useRef(false);
   const latestTranscriptRef = useRef("");
+  const instantFiredRef = useRef(false);
   const lastTriggerCheckMsRef = useRef(0);
 
   useEffect(() => {
     armedRef.current = armed;
   }, [armed]);
+
+  // Tell the header what's actually live on this device.
+  useEffect(() => {
+    onCaptureChange?.({ mic: armed || hardware.state === "HIGH_ALERT", camera: !!cameraStream });
+  }, [armed, cameraStream, hardware.state, onCaptureChange]);
 
   const loadDevices = useCallback(async () => {
     try {
@@ -147,17 +213,18 @@ export const LiveGuardView: React.FC<Props> = ({
     };
   }, [loadDevices]);
 
-  // Bind active camera MediaStream reliably to <video> whenever it changes
+  // Bind the active camera stream to both <video> elements (Listen tab + alert screen)
   useEffect(() => {
-    const el = videoRef.current;
-    if (!el) return;
-    if (cameraStream) {
-      el.srcObject = cameraStream;
-      el.play().catch(() => {});
-    } else {
-      el.srcObject = null;
+    for (const el of [videoRef.current, overlayVideoRef.current]) {
+      if (!el) continue;
+      if (cameraStream) {
+        if (el.srcObject !== cameraStream) el.srcObject = cameraStream;
+        el.play().catch(() => {});
+      } else {
+        el.srcObject = null;
+      }
     }
-  }, [cameraStream, hardware.state, previewCam]);
+  }, [cameraStream, hardware.state, previewCam, alertMinimized, section]);
 
   const stopMicMeter = useCallback(() => {
     if (rafRef.current) {
@@ -193,15 +260,13 @@ export const LiveGuardView: React.FC<Props> = ({
         let sum = 0;
         for (let i = 0; i < data.length; i++) sum += data[i];
         const avg = sum / data.length;
-        const normalized = Math.min(100, Math.round((avg / 110) * 100));
-        setMicLevel(normalized);
-
-        const bars = BAR_WEIGHTS.map((w, idx) => {
-          const bin = data[(idx * 2) % data.length] || 0;
-          const pct = Math.max(8, Math.min(100, Math.round(((bin * w) / 160) * 100)));
-          return pct;
-        });
-        setMicBars(bars);
+        setMicLevel(Math.min(100, Math.round((avg / 110) * 100)));
+        setMicBars(
+          BAR_WEIGHTS.map((w, idx) => {
+            const bin = data[(idx * 2) % data.length] || 0;
+            return Math.max(8, Math.min(100, Math.round(((bin * w) / 160) * 100)));
+          })
+        );
         rafRef.current = requestAnimationFrame(tick);
       };
 
@@ -224,20 +289,20 @@ export const LiveGuardView: React.FC<Props> = ({
   }, []);
 
   const evaluateLiveTranscript = useCallback(
-    async (text: string) => {
+    async (text: string, urgent = false) => {
       const clean = text.trim();
       if (!clean) return;
-      const now = Date.now();
-      if (now - lastTriggerCheckMsRef.current < 1200) return;
-      lastTriggerCheckMsRef.current = now;
+      const ts = Date.now();
+      if (!urgent && ts - lastTriggerCheckMsRef.current < 1200) return;
+      lastTriggerCheckMsRef.current = ts;
 
       latestTranscriptRef.current = clean;
       try {
         const res = await api.simulateCue(clean);
         setTranscriptFeed((prev) => [
-          ...prev.slice(-14),
+          ...prev.slice(-24),
           {
-            id: `${now}`,
+            id: `${ts}`,
             time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
             text: clean,
             triggered: res.evaluation.triggered,
@@ -271,26 +336,27 @@ export const LiveGuardView: React.FC<Props> = ({
         const chunk = event.results[i][0].transcript;
         if (event.results[i].isFinal) {
           setInterimText("");
-          evaluateLiveTranscript(chunk);
+          const alreadyFired = instantFiredRef.current;
+          instantFiredRef.current = false;
+          evaluateLiveTranscript(chunk, alreadyFired);
         } else {
           interim += chunk;
         }
       }
       if (interim) {
         setInterimText(interim.trim());
-        // Instant safe-word check during interim speech too
         const lower = interim.toLowerCase();
-        const instantHit = config.custom_phrases.some((p) => p.trim() && lower.includes(p.toLowerCase()));
-        if (instantHit) {
-          evaluateLiveTranscript(interim);
+        const instantHit =
+          INSTANT_DISTRESS.test(lower) || config.custom_phrases.some((p) => p.trim() && lower.includes(p.toLowerCase()));
+        // Fire once per utterance as soon as the phrase appears mid-sentence.
+        if (instantHit && !instantFiredRef.current) {
+          instantFiredRef.current = true;
+          evaluateLiveTranscript(interim, true);
         }
       }
     };
 
-    rec.onerror = () => {
-      // Keep running silently; rolling audio chunk uploads continue regardless
-    };
-
+    rec.onerror = () => {};
     rec.onend = () => {
       if (armedRef.current) {
         try {
@@ -309,10 +375,83 @@ export const LiveGuardView: React.FC<Props> = ({
     }
   }, [config.custom_phrases, evaluateLiveTranscript, stopSpeechTranscription]);
 
-  const stopCameraAndRecorder = useCallback(() => {
-    if (incidentRecorderRef.current && incidentRecorderRef.current.state !== "inactive") {
-      incidentRecorderRef.current.stop();
+  // ---- Evidence capture (High Alert) ------------------------------------
+  const evidenceRef = useRef<{
+    active: boolean;
+    video: MediaRecorder | null;
+    audio: MediaRecorder | null;
+    videoChunks: Blob[];
+    audioChunks: Blob[];
+    stopped: Promise<void>[];
+  }>({ active: false, video: null, audio: null, videoChunks: [], audioChunks: [], stopped: [] });
+  const openingRef = useRef(false);
+  const flushTimerRef = useRef<number | null>(null);
+  const uploadChainRef = useRef<Promise<void>>(Promise.resolve());
+  const onRefreshRef = useRef(onRefresh);
+  onRefreshRef.current = onRefresh;
+
+  const resolveIncidentId = async (): Promise<string | null> => {
+    if (activeIncidentIdRef.current) return activeIncidentIdRef.current;
+    try {
+      const st = await api.getState();
+      if (st.active_incident_id) return (activeIncidentIdRef.current = st.active_incident_id);
+      const list = await api.listIncidents();
+      return (activeIncidentIdRef.current = list[0]?.id ?? null);
+    } catch {
+      return null;
     }
+  };
+
+  // Uploads run one at a time so a slower partial upload can never overwrite the final file.
+  const queueEvidenceUpload = (final: boolean) => {
+    const ev = evidenceRef.current;
+    const videoChunks = [...ev.videoChunks];
+    const audioChunks = [...ev.audioChunks];
+    const videoType = ev.video?.mimeType || "video/webm";
+    const audioType = ev.audio?.mimeType || "audio/webm";
+    uploadChainRef.current = uploadChainRef.current.then(async () => {
+      if (!videoChunks.length && !audioChunks.length) return;
+      const id = await resolveIncidentId();
+      if (!id) return;
+      try {
+        if (videoChunks.length) await api.uploadIncidentMedia(id, "video", new Blob(videoChunks, { type: videoType }));
+        if (audioChunks.length) await api.uploadIncidentMedia(id, "audio", new Blob(audioChunks, { type: audioType }));
+      } catch {
+        // next flush retries with everything recorded so far
+      }
+      if (final) {
+        activeIncidentIdRef.current = null;
+        await onRefreshRef.current();
+      }
+    });
+    return uploadChainRef.current;
+  };
+
+  const finishEvidence = () => {
+    const ev = evidenceRef.current;
+    if (!ev.active) return;
+    ev.active = false;
+    if (flushTimerRef.current) {
+      window.clearInterval(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+    for (const r of [ev.video, ev.audio]) {
+      if (r && r.state !== "inactive") {
+        try {
+          r.requestData();
+        } catch {
+          // ignore
+        }
+        r.stop();
+      }
+    }
+    Promise.all(ev.stopped).then(() => queueEvidenceUpload(true));
+  };
+  const finishEvidenceRef = useRef(finishEvidence);
+  finishEvidenceRef.current = finishEvidence;
+
+  const stopCameraAndRecorder = useCallback(() => {
+    finishEvidenceRef.current();
     alertStreamRef.current?.getTracks().forEach((t) => t.stop());
     alertStreamRef.current = null;
     setCameraStream(null);
@@ -331,7 +470,7 @@ export const LiveGuardView: React.FC<Props> = ({
     stopCameraAndRecorder();
     micStreamRef.current?.getTracks().forEach((t) => t.stop());
     micStreamRef.current = null;
-    setDeviceStatus("Devices disarmed");
+    setDeviceStatus("");
   }, [stopCameraAndRecorder, stopMicMeter, stopSpeechTranscription]);
 
   useEffect(() => {
@@ -354,10 +493,7 @@ export const LiveGuardView: React.FC<Props> = ({
       startMicMeter(stream);
 
       const micLabel = stream.getAudioTracks()[0]?.label || "Influencer USB-C Mic";
-      await api.updateSensors({
-        mic_connected: true,
-        mic_source: micLabel,
-      });
+      await api.updateSensors({ mic_connected: true, mic_source: micLabel });
 
       const captureAudioChunk = () => {
         if (!micStreamRef.current) return;
@@ -373,9 +509,9 @@ export const LiveGuardView: React.FC<Props> = ({
             const hint = latestTranscriptRef.current;
             latestTranscriptRef.current = "";
             const res = await api.uploadStandbyAudio(blob, hint);
-            if (res.evaluation.transcript_snippet && !res.evaluation.transcript_snippet.startsWith("[")) {
+            if (res.evaluation.transcript_snippet && !res.evaluation.transcript_snippet.startsWith("[") && res.evaluation.transcript_snippet !== hint) {
               setTranscriptFeed((prev) => [
-                ...prev.slice(-14),
+                ...prev.slice(-24),
                 {
                   id: `${Date.now()}`,
                   time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
@@ -401,34 +537,26 @@ export const LiveGuardView: React.FC<Props> = ({
     [onRefresh, startMicMeter]
   );
 
-  const armDevices = async () => {
+  const armDevices = useCallback(async () => {
     try {
       const micProbe = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
       micProbe.getTracks().forEach((t) => t.stop());
-
       try {
         const camProbe = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
         camProbe.getTracks().forEach((t) => t.stop());
       } catch {
-        // Camera probe optional if only mic is plugged in
+        // Camera optional
       }
-
       await loadDevices();
       armedRef.current = true;
       setArmed(true);
-
       await startStandbyMicLoop(selectedMicId || undefined);
       startSpeechTranscription();
-
-      if (hardware.state === "HIGH_ALERT") {
-        setDeviceStatus("HIGH ALERT: Logitech Cam + Mic ON");
-      } else {
-        setDeviceStatus("Standby: USB-C Mic ON (listening) · Camera OFF");
-      }
+      setDeviceStatus("");
     } catch {
-      setDeviceStatus("Mic permission blocked — allow microphone in browser");
+      setDeviceStatus("Microphone access is blocked. Allow it in your browser to listen.");
     }
-  };
+  }, [loadDevices, selectedMicId, startSpeechTranscription, startStandbyMicLoop]);
 
   const toggleCamPreview = async () => {
     if (previewCam) {
@@ -450,84 +578,123 @@ export const LiveGuardView: React.FC<Props> = ({
       setPreviewCam(true);
       await loadDevices();
     } catch {
-      setDeviceStatus("Logitech camera permission blocked or busy");
+      setDeviceStatus("Camera is blocked or in use by another app.");
     }
   };
 
-  // Switch Logitech USB Camera + Influencer Mic ON automatically on HIGH_ALERT, OFF on STANDBY
+  const isAlert = hardware.state === "HIGH_ALERT";
+
+  // Keep the newest known incident id for the video upload (the incident may
+  // arrive a moment after the hardware flips to High Alert).
   useEffect(() => {
-    if (!armed) return;
+    if (activeIncident?.id) activeIncidentIdRef.current = activeIncident.id;
+  }, [activeIncident?.id]);
 
-    if (hardware.state === "HIGH_ALERT") {
-      const incidentId = activeIncident?.id ?? null;
-      activeIncidentIdRef.current = incidentId;
-
+  // High Alert: camera + mic always turn on and record, even if the user never
+  // tapped Listen. Standby: camera off; mic keeps listening only if armed.
+  useEffect(() => {
+    if (isAlert) {
+      if (!armedRef.current) {
+        armDevices();
+      }
       const openHighAlertAv = async () => {
-        if (alertStreamRef.current && incidentRecorderRef.current?.state === "recording") return;
+        if (openingRef.current || evidenceRef.current.active) return;
+        openingRef.current = true;
         try {
           alertStreamRef.current?.getTracks().forEach((t) => t.stop());
-          const stream = await navigator.mediaDevices.getUserMedia({
-            audio: selectedMicId ? { deviceId: { exact: selectedMicId } } : true,
-            video: selectedCamId ? { deviceId: { exact: selectedCamId } } : true,
-          });
-          alertStreamRef.current = stream;
-          setCameraStream(stream);
-
-          const audioLabel = stream.getAudioTracks()[0]?.label || "Influencer USB-C Mic";
-          const videoLabel = stream.getVideoTracks()[0]?.label || "Logitech USB Camera";
-          await api.updateSensors({
-            mic_connected: true,
-            webcam_connected: true,
-            mic_source: audioLabel,
-            webcam_source: videoLabel,
-          });
-
-          if (incidentId) {
-            incidentChunksRef.current = [];
-            const rec = new MediaRecorder(stream);
-            incidentRecorderRef.current = rec;
-            rec.ondataavailable = (e) => {
-              if (e.data.size > 0) incidentChunksRef.current.push(e.data);
-            };
-            rec.onstop = async () => {
-              const targetId = activeIncidentIdRef.current;
-              if (targetId && incidentChunksRef.current.length > 0) {
-                const videoBlob = new Blob(incidentChunksRef.current, {
-                  type: rec.mimeType || "video/webm",
-                });
-                await api.uploadIncidentMedia(targetId, "video", videoBlob);
-                await onRefresh();
-              }
-            };
-            rec.start();
+          const audioC: MediaTrackConstraints | boolean = selectedMicId ? { deviceId: { ideal: selectedMicId } } : true;
+          const videoC: MediaTrackConstraints | boolean = selectedCamId ? { deviceId: { ideal: selectedCamId } } : true;
+          let stream: MediaStream;
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({ audio: audioC, video: videoC });
+          } catch {
+            // Camera blocked/busy: still capture full audio.
+            stream = await navigator.mediaDevices.getUserMedia({ audio: audioC, video: false });
+            setDeviceStatus("Camera is blocked or busy, so only audio and location are being saved.");
           }
-          setDeviceStatus("HIGH ALERT: Logitech Cam + Mic ON · Recording");
+          alertStreamRef.current = stream;
+          const hasVideo = stream.getVideoTracks().length > 0;
+          setCameraStream(hasVideo ? stream : null);
+          if (hasVideo) setDeviceStatus("");
+
+          api
+            .updateSensors({
+              mic_connected: true,
+              webcam_connected: hasVideo,
+              mic_source: stream.getAudioTracks()[0]?.label || "Influencer USB-C Mic",
+              webcam_source: stream.getVideoTracks()[0]?.label || "Logitech USB Camera",
+            })
+            .catch(() => {});
+
+          const ev = evidenceRef.current;
+          ev.active = true;
+          ev.videoChunks = [];
+          ev.audioChunks = [];
+          ev.stopped = [];
+
+          const makeRecorder = (src: MediaStream, sink: Blob[], preferred: string[]) => {
+            const mimeType = preferred.find((m) => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported?.(m));
+            const rec = mimeType ? new MediaRecorder(src, { mimeType }) : new MediaRecorder(src);
+            rec.ondataavailable = (e) => {
+              if (e.data.size > 0) sink.push(e.data);
+            };
+            ev.stopped.push(new Promise<void>((resolve) => (rec.onstop = () => resolve())));
+            rec.start(1000);
+            return rec;
+          };
+
+          ev.video = hasVideo ? makeRecorder(stream, ev.videoChunks, ["video/webm;codecs=vp8,opus", "video/webm", "video/mp4"]) : null;
+          ev.audio = makeRecorder(new MediaStream(stream.getAudioTracks()), ev.audioChunks, ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"]);
+          incidentRecorderRef.current = ev.video ?? ev.audio;
+
+          // Save progress continuously so the Vault has media even mid-alert.
+          if (flushTimerRef.current) window.clearInterval(flushTimerRef.current);
+          flushTimerRef.current = window.setInterval(() => {
+            queueEvidenceUpload(false);
+          }, 8000);
         } catch {
-          setDeviceStatus("HIGH ALERT active (camera busy or blocked)");
+          setDeviceStatus("Microphone and camera are blocked. Only location is being saved.");
+        } finally {
+          openingRef.current = false;
         }
       };
-
       openHighAlertAv();
     } else {
-      if (alertStreamRef.current && !previewCam) {
+      if (evidenceRef.current.active || (alertStreamRef.current && !previewCam)) {
         stopCameraAndRecorder();
       }
-      if (!micStreamRef.current) {
+      setDeviceStatus("");
+      if (armed && !micStreamRef.current) {
         startStandbyMicLoop(selectedMicId || undefined).catch(() => {});
       }
-      setDeviceStatus("Standby: USB-C Mic ON (listening) · Camera OFF");
     }
-  }, [
-    armed,
-    hardware.state,
-    activeIncident?.id,
-    selectedMicId,
-    selectedCamId,
-    previewCam,
-    stopCameraAndRecorder,
-    startStandbyMicLoop,
-    onRefresh,
-  ]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAlert, armed, selectedMicId, selectedCamId]);
+
+  // Alert timer + reset minimise state each time a new alert starts
+  useEffect(() => {
+    if (isAlert) {
+      const started = activeIncident?.created_at ? new Date(activeIncident.created_at).getTime() : Date.now();
+      setAlertStartedAt((prev) => prev ?? started);
+      return;
+    }
+    setAlertStartedAt(null);
+    setAlertMinimized(false);
+  }, [isAlert, activeIncident?.created_at]);
+
+  useEffect(() => {
+    if (!isAlert) return;
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [isAlert]);
+
+  // Stealth full-screen clock
+  useEffect(() => {
+    if (!hardware.stealth_mode) return;
+    const t = window.setInterval(() => setNow(Date.now()), 15000);
+    return () => window.clearInterval(t);
+  }, [hardware.stealth_mode]);
+
 
   const handleManualTrigger = async () => {
     setBusy(true);
@@ -550,357 +717,349 @@ export const LiveGuardView: React.FC<Props> = ({
     }
   };
 
-  const handleSimulateCue = async (textOverride?: string) => {
-    const phrase = (textOverride ?? utterance).trim();
-    if (!phrase) return;
-    setBusy(true);
-    try {
-      await evaluateLiveTranscript(phrase);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const isAlert = hardware.state === "HIGH_ALERT";
-  const showVideo = isAlert || previewCam;
-  const markerX = Math.max(12, Math.min(88, 50 + (gps.lon - -80.5449) * 180));
-  const markerY = Math.max(15, Math.min(85, 50 - (gps.lat - 43.4723) * 180));
+  const locLive = gpsStatus === "live";
+  const placeTitle = place?.place_name || place?.street || gps.jurisdiction.split(",")[0];
+  const placeSub = place ? [place.neighbourhood, place.city, place.region].filter(Boolean).join(", ") : gps.jurisdiction;
+  const elapsed = alertStartedAt ? fmtElapsed(now - alertStartedAt) : "00:00";
+  const screenEl = typeof document !== "undefined" ? document.getElementById("phone-screen") : null;
+  const showAlertOverlay = isAlert && !alertMinimized;
+  const showStealthOverlay = !isAlert && hardware.stealth_mode;
 
   return (
     <>
-      {/* 1. Primary Mode & Hardware Rules Card */}
-      <section className={`card ${isAlert ? "card-alert" : "card-yellow"}`}>
-        <h2 className="big-state">{isAlert ? "HIGH ALERT" : "STANDBY"}</h2>
-        <p className="hint-text" style={{ marginBottom: 12 }}>
-          {hardware.stealth_mode
-            ? "Stealth ON: no LED glow, no vibration."
-            : isAlert
-            ? "Red LED · Vibrating · Camera + Mic ON · Messages sent."
-            : `Green LED · Mic ON listening (${buffer.chunk_seconds}s RAM) · Camera OFF.`}
-        </p>
-
-        <div className="stack">
-          {!isAlert ? (
-            <button className="btn btn-purple" onClick={handleManualTrigger} disabled={busy}>
-              <ShieldAlert size={19} /> Trigger High Alert
-            </button>
-          ) : (
-            <>
-              <button className="btn btn-alert" onClick={handleReturnStandby} disabled={busy}>
-                <ShieldCheck size={19} /> Return to Standby
-              </button>
-              {activeIncident && (
-                <button className="btn btn-yellow" onClick={() => onOpenVault(activeIncident.id)}>
-                  View Messages & Legal Packet
-                </button>
-              )}
-            </>
-          )}
-
-          <div className="row-2">
-            <button
-              className="btn btn-soft"
-              onClick={() => api.setStealth(!hardware.stealth_mode).then(onRefresh)}
-            >
-              <EyeOff size={16} /> Stealth: {hardware.stealth_mode ? "ON" : "OFF"}
-            </button>
-            <button
-              className="btn btn-soft"
-              disabled={hardware.stealth_mode}
-              onClick={() => api.buzzHaptic().then(onRefresh)}
-            >
-              <Vibrate size={16} /> {hardware.stealth_mode ? "Muted" : hardware.vibrating ? "Vibrating" : "Buzz"}
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* 2. Live Logitech USB Cam + Influencer USB-C Mic + Mic Sensor + Live Transcript */}
-      <section className="card card-purple">
-        <h3 className="section-title">
-          <Camera size={18} /> Logitech Cam & USB-C Mic
-        </h3>
-        <p className="hint-text" style={{ marginBottom: 10 }}>{deviceStatus}</p>
-
-        <video
-          ref={videoRef}
-          autoPlay
-          muted
-          playsInline
-          className="video-box"
-          style={{ display: showVideo ? "block" : "none" }}
-        />
-
-        {!showVideo && (
-          <div
-            className="kv-row"
-            style={{ background: "#1e162e", color: "#fff3b8", padding: "20px 14px", justifyContent: "center" }}
-          >
-            Camera OFF in Standby · Turns ON on High Alert
-          </div>
+      {/* Minimised alert bar */}
+      {isAlert && alertMinimized && screenEl &&
+        createPortal(
+          <button className="alert-bar" style={{ position: "absolute", top: 100, left: 0, right: 0, zIndex: 900 }} onClick={() => setAlertMinimized(false)}>
+            <span className="rec-dot" /> Recording evidence — tap to return
+            <span className="mono">{elapsed}</span>
+          </button>,
+          screenEl
         )}
 
-        {/* Live Microphone Activity Sensor */}
-        <div className="mic-meter-box" style={{ marginTop: 10 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.78rem", fontWeight: 800, marginBottom: 8 }}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <Mic size={14} /> Mic Sensor
-            </span>
-            <span>{armed ? (micLevel > 14 ? `LIVE · ${micLevel}%` : `Quiet · ${micLevel}%`) : "Off"}</span>
+      {/* ---------------- HOME ---------------- */}
+      <div className="view" hidden={section !== "home"}>
+        <div className="home-hero">
+          <span className="home-state">
+            <span className={`dot ${hardware.stealth_mode ? "stealth" : ""}`} />
+            {hardware.stealth_mode ? "Stealth standby" : armed ? "Listening for your cue" : "Standby"}
+          </span>
+          <div className="sos-wrap">
+            <button className="sos" onClick={handleManualTrigger} disabled={busy || isAlert} aria-label="Start high alert recording">
+              Alert
+              <small>tap to record</small>
+            </button>
           </div>
-          <div className="mic-bars" aria-label="Live microphone input level">
+          <p className="home-caption">
+            {armed ? <>Or just say “{config.custom_phrases[0] || "help me"}”</> : "Turn on listening below to trigger by voice"}
+          </p>
+        </div>
+
+        <button className="home-where" onClick={() => onNavigate("map")}>
+          <MapPin size={14} strokeWidth={2} />
+          <span className="home-where__text">
+            {place?.place_name || place?.street || gps.jurisdiction.split(",")[0]}
+            {place?.city ? <span className="home-where__city">, {place.city}</span> : null}
+          </span>
+          {!locLive && <span className="home-where__note">approx.</span>}
+        </button>
+
+        <div className="control-list" role="group" aria-label="Protection settings">
+          <div className="control-row">
+            <div className="control-text">
+              <span className="control-label" id="ctl-listen">Background listening</span>
+              <span className="control-hint">
+                {armed ? "Listening for safe-words and signs of distress" : "Off. Turn on to catch calls for help"}
+              </span>
+            </div>
+            <button
+              className="switch"
+              role="switch"
+              aria-checked={armed}
+              aria-labelledby="ctl-listen"
+              onClick={() => (armed ? disarmDevices() : armDevices())}
+            />
+          </div>
+          <div className="control-row">
+            <div className="control-text">
+              <span className="control-label" id="ctl-stealth">Stealth</span>
+              <span className="control-hint">Clip won't light up or vibrate</span>
+            </div>
+            <button
+              className="switch"
+              role="switch"
+              aria-checked={hardware.stealth_mode}
+              aria-labelledby="ctl-stealth"
+              onClick={() => api.setStealth(!hardware.stealth_mode).then(onRefresh)}
+            />
+          </div>
+        </div>
+
+        <div className="home-links">
+          <button className="text-link" disabled={hardware.stealth_mode} onClick={() => api.buzzHaptic().then(onRefresh)}>
+            <Vibrate size={14} /> {hardware.vibrating ? "Buzzing…" : "Test buzz"}
+          </button>
+          {lastIncident && (
+            <button className="text-link" onClick={() => onOpenVault(lastIncident.id)}>
+              Last record ·{" "}
+              {new Date(lastIncident.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+              <ChevronRight size={14} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* ---------------- LISTEN ---------------- */}
+      <div className="view" hidden={section !== "listen"}>
+        <h2 className="view-title">Listen</h2>
+
+        <section className="card">
+          <div className="video-wrap" style={{ marginBottom: 10 }}>
+            <video ref={videoRef} autoPlay muted playsInline className="video-box" style={{ display: cameraStream ? "block" : "none" }} />
+            {cameraStream && isAlert && <span className="rec-badge">REC</span>}
+            {!cameraStream && (
+              <div className="video-placeholder">
+                <div>
+                  <CameraOff size={22} strokeWidth={1.5} />
+                  <div>Camera turns on during an alert</div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="row-2">
+            <button className={`btn ${armed ? "btn-secondary" : "btn-primary"}`} onClick={() => (armed ? disarmDevices() : armDevices())}>
+              {armed ? <MicOff size={17} /> : <Mic size={17} />} {armed ? "Stop listening" : "Start listening"}
+            </button>
+            <button className="btn btn-secondary" aria-pressed={previewCam} onClick={toggleCamPreview}>
+              <Camera size={17} /> {previewCam ? "Hide camera" : "Test camera"}
+            </button>
+          </div>
+          {deviceStatus && <p className="hint-text" role="status" style={{ marginTop: 10, color: "var(--berry-deep)" }}>{deviceStatus}</p>}
+        </section>
+
+        <section className="card">
+          <div className="panel-head" style={{ marginBottom: 8 }}>
+            <span><Mic size={13} /> Microphone</span>
+            <span className="mono">{armed ? `${micLevel}%` : "off"}</span>
+          </div>
+          <div
+            className={`mic-bars ${armed ? "is-live" : ""}`}
+            role="meter"
+            aria-label="Microphone level"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={armed ? micLevel : 0}
+            style={{ marginBottom: 14 }}
+          >
             {micBars.map((pct, i) => (
-              <div
-                key={i}
-                className={`mic-bar ${pct > 62 ? "hot" : ""}`}
-                style={{ height: `${armed ? pct : 6}%` }}
-              />
+              <div key={i} className={`mic-bar ${pct > 62 ? "hot" : ""}`} style={{ height: `${armed ? pct : 8}%` }} />
             ))}
           </div>
-        </div>
 
-        {/* Live Speech Transcription Feed */}
-        <div className="transcript-box" style={{ marginTop: 8 }}>
-          <div style={{ fontSize: "0.76rem", fontWeight: 800, marginBottom: 6 }}>
-            Live Trigger Transcript
-          </div>
-          {transcriptFeed.length === 0 && !interimText ? (
-            <div style={{ color: "var(--ink-soft)" }}>
-              {armed ? "Listening... speak to see words here." : "Arm Mic below to transcribe live speech."}
-            </div>
-          ) : (
-            <>
-              {transcriptFeed.map((entry) => (
-                <div key={entry.id} className="transcript-line">
-                  <strong>[{entry.time}]</strong> {entry.text}{" "}
-                  {entry.triggered && <span className="chip chip-yellow" style={{ padding: "2px 6px" }}>TRIGGER</span>}
-                </div>
-              ))}
-              {interimText && <div className="transcript-interim">{interimText}...</div>}
-            </>
-          )}
-        </div>
-
-        <div className="stack" style={{ marginTop: 10 }}>
-          {audioDevices.length > 0 && (
-            <select
-              className="select"
-              value={selectedMicId}
-              onChange={(e) => {
-                const nextId = e.target.value;
-                setSelectedMicId(nextId);
-                if (armed) startStandbyMicLoop(nextId).catch(() => {});
-              }}
-            >
-              {audioDevices.map((d, i) => (
-                <option key={d.deviceId || i} value={d.deviceId}>
-                  Mic: {d.label || `Audio Input ${i + 1}`}
-                </option>
-              ))}
-            </select>
-          )}
-
-          {videoDevices.length > 0 && (
-            <select
-              className="select"
-              value={selectedCamId}
-              onChange={(e) => setSelectedCamId(e.target.value)}
-            >
-              {videoDevices.map((d, i) => (
-                <option key={d.deviceId || i} value={d.deviceId}>
-                  Cam: {d.label || `Video Input ${i + 1}`}
-                </option>
-              ))}
-            </select>
-          )}
-
-          <div className="row-2">
-            {!armed ? (
-              <button className="btn btn-yellow" onClick={armDevices}>
-                <Mic size={17} /> Start Mic & Cam
-              </button>
-            ) : (
-              <button className="btn btn-soft" onClick={disarmDevices}>
-                Stop Mic & Cam
-              </button>
+          <div className="panel-head" style={{ marginBottom: 6 }}>
+            <span>What it hears <span style={{ fontWeight: 400, color: "var(--ink-3)" }}>· newest first</span></span>
+            {transcriptFeed.some((t) => t.triggered) && (
+              <span className="tag tag--berry-soft">{transcriptFeed.filter((t) => t.triggered).length} triggers</span>
             )}
-            <button className="btn btn-soft" onClick={toggleCamPreview}>
-              <Camera size={17} /> {previewCam ? "Hide Cam" : "Test Cam"}
-            </button>
           </div>
+          <div className="transcript-box" aria-live="polite">
+            {transcriptFeed.length === 0 && !interimText ? (
+              <div className="transcript-empty">{armed ? "Listening…" : "Start listening to see speech here."}</div>
+            ) : (
+              <>
+                {interimText && <div className="transcript-interim" style={{ paddingTop: 0, paddingBottom: 6 }}>{interimText}…</div>}
+                {transcriptFeed
+                  .slice()
+                  .reverse()
+                  .map((entry) => (
+                    <div key={entry.id} className={`transcript-line ${entry.triggered ? "is-trigger" : ""}`}>
+                      <span className="transcript-time">{entry.time.replace(/\s?[AP]M$/i, "")}</span>
+                      <span>{entry.text}</span>
+                      {entry.triggered ? <span className="tag tag--berry">Trigger</span> : <span />}
+                    </div>
+                  ))}
+              </>
+            )}
+          </div>
+        </section>
+
+        <section className="card" style={{ padding: "4px 16px" }}>
+          {(audioDevices.length > 0 || videoDevices.length > 0) && (
+            <details className="disclosure">
+              <summary>
+                <span className="sum-icon"><Camera size={15} /></span>
+                Devices
+                <span className="chev" style={{ marginLeft: "auto" }}><ChevronDown size={16} /></span>
+              </summary>
+              <div className="disclosure-body stack">
+                {audioDevices.length > 0 && (
+                  <div>
+                    <label className="field-label" htmlFor="mic-select">Microphone</label>
+                    <select
+                      id="mic-select"
+                      className="select"
+                      value={selectedMicId}
+                      onChange={(e) => {
+                        const nextId = e.target.value;
+                        setSelectedMicId(nextId);
+                        if (armed) startStandbyMicLoop(nextId).catch(() => {});
+                      }}
+                    >
+                      {audioDevices.map((d, i) => (
+                        <option key={d.deviceId || i} value={d.deviceId}>{d.label || `Microphone ${i + 1}`}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                {videoDevices.length > 0 && (
+                  <div>
+                    <label className="field-label" htmlFor="cam-select">Camera</label>
+                    <select id="cam-select" className="select" value={selectedCamId} onChange={(e) => setSelectedCamId(e.target.value)}>
+                      {videoDevices.map((d, i) => (
+                        <option key={d.deviceId || i} value={d.deviceId}>{d.label || `Camera ${i + 1}`}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+            </details>
+          )}
+        </section>
+      </div>
+
+      {/* ---------------- MAP ---------------- */}
+      <div className="view" hidden={section !== "map"}>
+        <h2 className="view-title">Where you are</h2>
+
+        <div className="map-shell">
+          <LocationMap lat={gps.lat} lon={gps.lon} accuracy={gps.accuracy_m} live={locLive} visible={section === "map"} />
+          <span className="map-badge">
+            <span className={`dot ${locLive ? "" : "is-default"}`} />
+            {locLive ? "Live from this device" : gpsStatus === "pending" ? "Finding you…" : "Default location"}
+          </span>
         </div>
 
-        <div style={{ display: "flex", gap: 8, marginTop: 12, marginBottom: 8 }}>
-          <input
-            className="input"
-            value={utterance}
-            onChange={(e) => setUtterance(e.target.value)}
-            placeholder="Type phrase to test trigger..."
-          />
-          <button
-            className="btn btn-purple btn-sm"
-            onClick={() => handleSimulateCue()}
-            disabled={busy}
-          >
-            Test
-          </button>
-        </div>
-
-        <div className="chip-wrap">
-          <button
-            type="button"
-            className="chip chip-yellow"
-            style={{ cursor: "pointer" }}
-            onClick={() => handleSimulateCue("Stop, I said no! Let go of me.")}
-          >
-            "Stop, I said no!"
-          </button>
-          <button
-            type="button"
-            className="chip"
-            style={{ cursor: "pointer" }}
-            onClick={() => handleSimulateCue(config.custom_phrases[0] || "carrot pen")}
-          >
-            "{config.custom_phrases[0] || "carrot pen"}"
-          </button>
-          <button
-            type="button"
-            className="chip"
-            style={{ cursor: "pointer" }}
-            onClick={() => handleSimulateCue("Oh no wait, stop the song!")}
-          >
-            "Stop the song" (near-miss)
-          </button>
-        </div>
-
-        {lastEval && (
-          <div className={`cue-card ${lastEval.triggered ? "flagged" : ""}`} style={{ marginTop: 10 }}>
-            <strong style={{ fontSize: "0.84rem" }}>
-              {lastEval.triggered ? "TRIGGERED" : lastEval.near_miss ? "NEAR-MISS" : "STANDBY"} ·{" "}
-              {Math.round(lastEval.confidence * 100)}%
-            </strong>
-            <div style={{ fontSize: "0.8rem", color: "var(--ink-soft)", marginTop: 4 }}>
-              {lastEval.rationale}
+        <section className="card">
+          <p className="place-name">{placeTitle}</p>
+          <p className="place-sub">{placeSub}</p>
+          <div className="facts" style={{ marginTop: 14 }}>
+            <div className="fact">
+              <div className="fact-label">Accuracy</div>
+              <div className="fact-value">±{Math.round(gps.accuracy_m)} m</div>
+            </div>
+            <div className="fact">
+              <div className="fact-label">Updated</div>
+              <div className="fact-value">{new Date(gps.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</div>
+            </div>
+            <div className="fact">
+              <div className="fact-label">Coords</div>
+              <div className="fact-value mono" style={{ fontSize: "0.74rem" }}>{gps.lat.toFixed(4)}, {gps.lon.toFixed(4)}</div>
             </div>
           </div>
+          {!locLive && (
+            <button className="btn btn-primary" style={{ marginTop: 12 }} onClick={onRequestLocation}>
+              <Crosshair size={17} /> Use my location
+            </button>
+          )}
+          {gpsStatus === "denied" && (
+            <p className="hint-text" style={{ marginTop: 8, fontSize: "0.78rem" }}>
+              Location is blocked for this browser. Allow it in site settings, or open the app in Chrome.
+            </p>
+          )}
+        </section>
+
+        <section className="card" style={{ padding: "4px 16px" }}>
+          <details className="disclosure">
+            <summary>
+              <span className="sum-icon"><MapPin size={15} /></span>
+              Set location manually
+              <span className="chev" style={{ marginLeft: "auto" }}><ChevronDown size={16} /></span>
+            </summary>
+            <div className="disclosure-body row-2">
+              {PRESET_GPS.map((loc) => (
+                <button
+                  key={loc.label}
+                  type="button"
+                  className="btn btn-secondary btn-sm btn-block"
+                  onClick={() => api.updateGps(loc.lat, loc.lon, loc.jurisdiction, 15).then(onRefresh)}
+                >
+                  {loc.label}
+                </button>
+              ))}
+            </div>
+          </details>
+        </section>
+      </div>
+
+      {/* ---------------- FULL-SCREEN: HIGH ALERT ---------------- */}
+      {showAlertOverlay && screenEl &&
+        createPortal(
+          <div className="overlay overlay--alert" role="alertdialog" aria-modal="true" aria-labelledby="alert-title">
+            <div className="overlay-top">
+              <span className="overlay-pill"><span className="rec-dot" /> Recording</span>
+              <button className="overlay-icon-btn" aria-label="Minimise" onClick={() => setAlertMinimized(true)}>
+                <Minimize2 size={17} />
+              </button>
+            </div>
+
+            <div className="overlay-center">
+              <div className="overlay-timer">{elapsed}</div>
+              <h2 className="overlay-title" id="alert-title">High alert</h2>
+              <p className="overlay-sub">Saving video, audio and your location.</p>
+
+              <div className="overlay-video-wrap">
+                <video ref={overlayVideoRef} autoPlay muted playsInline className="overlay-video" style={{ display: cameraStream ? "block" : "none" }} />
+                {!cameraStream && <div className="overlay-video-empty">{deviceStatus || "Starting camera…"}</div>}
+              </div>
+
+              <div className="overlay-stats">
+                <div className={`overlay-stat ${cameraStream ? "" : "off"}`}><Camera size={16} />Video</div>
+                <div className={`overlay-stat ${armed || cameraStream ? "" : "off"}`}><Mic size={16} />Audio</div>
+                <div className="overlay-stat"><MapPin size={16} />{locLive ? "Live GPS" : "GPS"}</div>
+                <div className="overlay-stat"><Send size={16} />{activeIncident?.dispatched_messages.length ?? config.emergency_contacts.length} told</div>
+              </div>
+            </div>
+
+            <div className="overlay-actions">
+              <button className="btn btn-light" style={{ minHeight: 56 }} onClick={handleReturnStandby} disabled={busy}>
+                <ShieldCheck size={19} /> I'm safe — stop
+              </button>
+              {activeIncident && (
+                <button
+                  className="btn btn-on-dark"
+                  onClick={() => {
+                    setAlertMinimized(true);
+                    onOpenVault(activeIncident.id);
+                  }}
+                >
+                  Help & next steps
+                </button>
+              )}
+            </div>
+          </div>,
+          screenEl
         )}
-      </section>
 
-      {/* 3. ESP32 Hardware State & Trigger Test */}
-      <section className="card">
-        <h3 className="section-title">
-          <Cpu size={18} /> ESP32 Sync
-        </h3>
-        <div className="stack" style={{ marginTop: 8 }}>
-          <div className="kv-row">
-            <span>LED Glow</span>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <span className={`led-dot ${hardware.led_color}`} /> {hardware.led_color}
-            </span>
-          </div>
-          <div className="kv-row">
-            <span>Vibration</span>
-            <span>
-              {hardware.stealth_mode
-                ? "OFF (Stealth)"
-                : hardware.vibrating
-                ? "Vibrating"
-                : "Idle"}
-            </span>
-          </div>
-          <div className="kv-row">
-            <span>Mic / Camera</span>
-            <span>
-              Mic {hardware.mic_on ? "ON" : "OFF"} · Cam {hardware.camera_on ? "ON" : "OFF"}
-            </span>
-          </div>
-
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
-            <button
-              className="btn btn-soft btn-sm"
-              style={{ width: "100%" }}
-              onClick={() => api.sendEsp32Mode("stealth", !hardware.stealth_mode).then(onRefresh)}
-            >
-              ESP Stealth
-            </button>
-            <button
-              className="btn btn-soft btn-sm"
-              style={{ width: "100%" }}
-              onClick={() => api.sendEsp32Mode("standby").then(onRefresh)}
-            >
-              ESP Standby
-            </button>
-            <button
-              className="btn btn-yellow btn-sm"
-              style={{ width: "100%" }}
-              onClick={() => api.sendEsp32Mode("high-alert").then(onRefresh)}
-            >
-              ESP Alert
-            </button>
-          </div>
-
-          <div style={{ display: "flex", gap: 8 }}>
-            <input
-              className="input"
-              placeholder="ESP32 IP (e.g. http://192.168.1.42)"
-              value={esp32Input}
-              onChange={(e) => setEsp32Input(e.target.value)}
-            />
-            <button
-              className="btn btn-soft btn-sm"
-              onClick={() => api.configureEsp32(esp32Input).then(onRefresh)}
-            >
-              Sync
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* 4. GPS Location */}
-      <section className="card card-yellow">
-        <h3 className="section-title">
-          <MapPin size={18} /> GPS Location
-        </h3>
-        <div className="map-box" style={{ marginBottom: 10 }}>
-          <svg viewBox="0 0 100 100" preserveAspectRatio="none" style={{ width: "100%", height: "100%" }}>
-            <circle cx={markerX} cy={markerY} r="9" fill="#ffe359" />
-            <circle cx={markerX} cy={markerY} r="4" fill={isAlert ? "#e11d48" : "#7d55ff"} />
-          </svg>
-          <div
-            style={{
-              position: "absolute",
-              bottom: 0,
-              left: 0,
-              right: 0,
-              background: "#faf7ff",
-              padding: "8px 12px",
-              fontSize: "0.78rem",
-              fontWeight: 700,
-              display: "flex",
-              justifyContent: "space-between",
-            }}
-          >
-            <span>{gps.jurisdiction}</span>
-            <span>
-              {gps.lat.toFixed(3)}, {gps.lon.toFixed(3)}
-            </span>
-          </div>
-        </div>
-
-        <div className="row-2">
-          {PRESET_GPS.map((loc) => (
-            <button
-              key={loc.label}
-              type="button"
-              className="btn btn-soft btn-sm"
-              style={{ width: "100%" }}
-              onClick={() => api.updateGps(loc.lat, loc.lon, loc.jurisdiction).then(onRefresh)}
-            >
-              Set {loc.label}
-            </button>
-          ))}
-        </div>
-      </section>
+      {/* ---------------- FULL-SCREEN: STEALTH ---------------- */}
+      {showStealthOverlay && screenEl &&
+        createPortal(
+          <div className="overlay overlay--stealth" role="dialog" aria-modal="true" aria-label="Stealth mode">
+            <div className="overlay-center" style={{ alignItems: "center" }}>
+              <div className="stealth-clock">
+                {new Date(now).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]M$/i, "")}
+              </div>
+              <div className="stealth-date">{new Date(now).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}</div>
+              <div className="stealth-note"><Lock size={12} /> Stealth on · {armed ? "listening" : "standby"}</div>
+            </div>
+            <div className="overlay-actions">
+              <button className="btn btn-on-dark" onClick={() => api.setStealth(false).then(onRefresh)}>
+                Exit stealth
+              </button>
+            </div>
+          </div>,
+          screenEl
+        )}
     </>
   );
 };

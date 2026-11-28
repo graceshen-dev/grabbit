@@ -6,7 +6,7 @@
 
 *Inspired by Judy Hopps' carrot pen: an everyday hair claw clip prototype that captures tamper-resistant audio, video, and GPS evidence on trigger and attaches jurisdiction-specific legal and survivor care guidance.*
 
-`🟢 Status: Prototype` • `🔵 Hardware: ESP32 + BLE` • `🟣 AI: Edge Impulse + Gemini` • `🟠 Backend: FastAPI + Supabase`
+' 🔵 Hardware: ESP32 + BLE` • `🟣 AI: Edge Impulse + Gemini` • `🟠 Backend: FastAPI + Firebase`
 
 [System Architecture](#system-architecture) • [BLE State Protocol](#ble-state-protocol) • [Quick Start](#quick-start) • [Testing](#testing)
 

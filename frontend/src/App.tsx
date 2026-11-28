@@ -143,7 +143,7 @@ export const App: React.FC = () => {
 
           <header className="phone-header">
             <div className="brand-row">
-              <span className="brand-mark" aria-hidden="true" />
+              <img className="brand-logo" src="/logo.svg" alt="" aria-hidden="true" />
               <h1 className="brand-title">Grabbit</h1>
             </div>
 

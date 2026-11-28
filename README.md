@@ -1,18 +1,12 @@
-
 <div align="center">
 
-<img src="./assets/judy-hopps.png" alt="Judy Hopps with Carrot Pen" width="220" />
-
-# GRABBIT
+# 🐰🥕 GRABBIT
 
 **Discreet Wearable Evidence Logger and Legal Companion**
 
 *Inspired by Judy Hopps' carrot pen: an everyday hair claw clip prototype that captures tamper-resistant audio, video, and GPS evidence on trigger and attaches jurisdiction-specific legal and survivor care guidance.*
 
-![Status](https://shields.io)
-![Hardware](https://shields.io)
-![AI](https://shields.io)
-![Backend](https://shields.io)
+`🟢 Status: Prototype` • `🔵 Hardware: ESP32 + BLE` • `🟣 AI: Edge Impulse + Gemini` • `🟠 Backend: FastAPI + Supabase`
 
 [System Architecture](#system-architecture) • [BLE State Protocol](#ble-state-protocol) • [Quick Start](#quick-start) • [Testing](#testing)
 

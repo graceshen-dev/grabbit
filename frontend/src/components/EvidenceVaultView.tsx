@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import { ResourceList } from "./ResourceList";
+import { RotatedVideo } from "./RotatedVideo";
 import type { HashVerificationResult, IncidentRecord, TriggerConfig } from "../types";
 
 interface Props {
@@ -42,7 +43,8 @@ const triggerLabel = (inc: IncidentRecord) => {
   const spoken = inc.transcript_cues.find((c) => c.is_non_consent_cue && !SYSTEM_CUES.has(c.text));
   if (spoken) return { text: spoken.text, spoken: true };
   if (inc.matched_cue && !SYSTEM_CUES.has(inc.matched_cue)) return { text: inc.matched_cue, spoken: true };
-  if (inc.trigger_source.includes("esp32")) return { text: "Clip button pressed", spoken: false };
+  if (inc.trigger_source.includes("panic")) return { text: "Panic button held on the clip", spoken: false };
+  if (inc.trigger_source.includes("esp32")) return { text: "Alert from the clip", spoken: false };
   return { text: "Alert button tapped", spoken: false };
 };
 
@@ -278,7 +280,13 @@ export const EvidenceVaultView: React.FC<Props> = ({ incidents, selectedId, onSe
       <section className="card" style={{ padding: 10 }}>
         <div className="media-veil-wrap">
         {selected.video_file ? (
-            <video controls playsInline src={`/api/media/${selected.video_file}?v=${(selected.video_sha256 || "").slice(0, 10)}`} className="video-box" />
+            <RotatedVideo
+              withControls
+              playsInline
+              rotation={((config?.camera_rotation ?? 0) % 360 + 360) % 360}
+              aspect={(config?.camera_rotation ?? 0) % 180 ? 3 / 4 : 4 / 3}
+              src={`/api/media/${selected.video_file}?v=${(selected.video_sha256 || "").slice(0, 10)}`}
+            />
           ) : (
             <div className="video-placeholder">
               <div>

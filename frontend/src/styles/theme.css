@@ -858,3 +858,32 @@ button.chip:hover { border-color: var(--ink-3); }
 .res-link { color: var(--ink-3); display: inline-flex; padding: 2px; }
 .res-link:hover { color: var(--berry-deep); }
 .source-note { font-size: 0.72rem; color: var(--ink-3); margin: 10px 0 0; line-height: 1.45; }
+
+/* Clip Bluetooth status */
+.ind.hot-soft { background: var(--berry-tint); color: var(--berry-deep); opacity: 1; }
+.ble-status { display: flex; gap: 10px; align-items: flex-start; padding: 11px 12px; border-radius: 12px; background: var(--paper-sunk); font-size: 0.8rem; line-height: 1.4; }
+.ble-status strong { display: block; font-size: 0.86rem; }
+.ble-status span:not(.ble-dot) { color: var(--ink-2); display: block; overflow-wrap: anywhere; }
+.ble-dot { width: 9px; height: 9px; border-radius: 50%; margin-top: 5px; flex-shrink: 0; background: var(--ink-3); }
+.ble-connected { background: var(--jasmine-tint); }
+.ble-connected .ble-dot { background: var(--led-green); box-shadow: 0 0 0 3px rgba(63, 138, 90, 0.18); }
+.ble-scanning .ble-dot, .ble-connecting .ble-dot, .ble-starting .ble-dot { background: var(--mauve); animation: blinkSoft 1.2s ease-in-out infinite; }
+.ble-error { background: var(--berry-tint); }
+.ble-error .ble-dot { background: var(--berry); }
+
+/* Display-rotated video (camera mounted sideways) */
+.rot-wrap { position: relative; width: 100%; overflow: hidden; background: #1b1012; }
+.rot-controls {
+  position: absolute; left: 8px; right: 8px; bottom: 8px;
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 10px 6px 6px;
+  border-radius: 999px;
+  background: rgba(27, 16, 18, 0.72);
+  color: #fff;
+  backdrop-filter: blur(6px);
+}
+.rot-play { width: 30px; height: 30px; flex-shrink: 0; border: none; border-radius: 50%; background: #fff; color: var(--coffee); display: grid; place-items: center; cursor: pointer; }
+.rot-seek { flex: 1; min-width: 0; accent-color: var(--orchid); }
+.rot-time { font-size: 0.7rem; white-space: nowrap; opacity: 0.9; }
+
+.brand-logo { width: 34px; height: 34px; display: block; margin: -4px -2px 0 -4px; }

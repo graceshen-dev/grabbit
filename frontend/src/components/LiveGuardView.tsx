@@ -14,6 +14,7 @@ import {
   MicOff,
   Minimize2,
   RefreshCw,
+  RotateCw,
   Send,
   ShieldCheck,
   Vibrate,
@@ -21,6 +22,7 @@ import {
 import { api } from "../api";
 import { LocationMap } from "./LocationMap";
 import { ResourceList } from "./ResourceList";
+import { RotatedVideo } from "./RotatedVideo";
 import type {
   GpsPoint,
   HardwareStatus,
@@ -730,6 +732,10 @@ export const LiveGuardView: React.FC<Props> = ({
     loadNearby();
   }, [section, gps.lat, gps.lon, loadNearby]);
 
+  const rotation = ((config.camera_rotation ?? 0) % 360 + 360) % 360;
+  const rotateCamera = () =>
+    api.updateConfig({ ...config, camera_rotation: (rotation + 90) % 360 }).then(onRefresh);
+
   const handleManualTrigger = async () => {
     setBusy(true);
     try {
@@ -849,7 +855,7 @@ export const LiveGuardView: React.FC<Props> = ({
 
         <section className="card">
           <div className="video-wrap" style={{ marginBottom: 10 }}>
-            <video ref={videoRef} autoPlay muted playsInline className="video-box" style={{ display: cameraStream ? "block" : "none" }} />
+            <RotatedVideo ref={videoRef} rotation={rotation} aspect={rotation % 180 ? 3 / 4 : 4 / 3} hidden={!cameraStream} autoPlay muted playsInline />
             {cameraStream && isAlert && <span className="rec-badge">REC</span>}
             {!cameraStream && (
               <div className="video-placeholder">
@@ -869,6 +875,11 @@ export const LiveGuardView: React.FC<Props> = ({
               <Camera size={17} /> {previewCam ? "Hide camera" : "Test camera"}
             </button>
           </div>
+          {cameraStream && (
+            <button className="btn btn-ghost btn-sm btn-block" style={{ marginTop: 6 }} onClick={rotateCamera}>
+              <RotateCw size={15} /> Rotate picture
+            </button>
+          )}
           {deviceStatus && <p className="hint-text" role="status" style={{ marginTop: 10, color: "var(--berry-deep)" }}>{deviceStatus}</p>}
         </section>
 
@@ -1084,7 +1095,7 @@ export const LiveGuardView: React.FC<Props> = ({
               <p className="overlay-sub">Saving video, audio and your location.</p>
 
               <div className="overlay-video-wrap">
-                <video ref={overlayVideoRef} autoPlay muted playsInline className="overlay-video" style={{ display: cameraStream ? "block" : "none" }} />
+                <RotatedVideo ref={overlayVideoRef} rotation={rotation} aspect={16 / 10} radius={16} hidden={!cameraStream} autoPlay muted playsInline />
                 {!cameraStream && <div className="overlay-video-empty">{deviceStatus || "Starting camera…"}</div>}
               </div>
 

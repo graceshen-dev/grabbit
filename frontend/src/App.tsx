@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Archive, Camera, CloudOff, Home, MapPin, Mic, Settings, Vibrate, Wifi } from "lucide-react";
+import { Archive, Bluetooth, BluetoothConnected, Camera, CloudOff, Home, MapPin, Mic, Settings, Vibrate, Wifi } from "lucide-react";
 import { api } from "./api";
 import { CalibrationView } from "./components/CalibrationView";
 import { EvidenceVaultView } from "./components/EvidenceVaultView";
@@ -142,12 +142,25 @@ export const App: React.FC = () => {
 
           <header className="phone-header">
             <div className="brand-row">
-              <span className="brand-mark" aria-hidden="true" />
+              <img className="brand-logo" src="/logo.svg" alt="" aria-hidden="true" />
               <h1 className="brand-title">Grabbit</h1>
             </div>
 
             {hw && (
               <div className="indicators" role="group" aria-label="Clip status">
+                <span
+                  className={`ind ${hw.ble_state === "connected" ? "live" : hw.ble_state === "error" ? "hot-soft" : "off"}`}
+                  title={
+                    hw.ble_state === "connected"
+                      ? `Clip connected over Bluetooth`
+                      : hw.ble_state === "error"
+                      ? "Clip Bluetooth problem (see Settings)"
+                      : "Looking for the clip…"
+                  }
+                  aria-label={hw.ble_state === "connected" ? "Clip connected" : "Clip not connected"}
+                >
+                  {hw.ble_state === "connected" ? <BluetoothConnected size={14} /> : <Bluetooth size={14} />}
+                </span>
                 <span className="ind" title={`LED ${hw.led_color.toLowerCase()}`} aria-label={`LED ${hw.led_color.toLowerCase()}`}>
                   <span className={`ind-led ${hw.led_color}`} />
                 </span>

@@ -15,3 +15,5 @@
 #define PANIC_HOLD_MS 1500 // hold yellow trigger alert
 #define CANCEL_HOLD_MS 3000 // hold yellow cancel alert
 #define MODE_SHORT_MAX 800 // switchinhg mode press shorter counts as false alarm
+#define TAP_COUNT 3
+#define TAP_WINDOW_MS 2000

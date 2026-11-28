@@ -67,6 +67,8 @@ class TriggerConfig(BaseModel):
     sensitivity: float = Field(default=0.72, ge=0.2, le=0.98)
     activity_context: str = "evening_walk"
     auto_fetch_legal_packet: bool = True
+    # Survivor's explicit opt-in before any recording is sent to Gemini for transcription/analysis.
+    gemini_review_consent: bool = False
 
 
 class TriggerEvaluation(BaseModel):
@@ -88,7 +90,7 @@ class NearMissLog(BaseModel):
     matched_cue: str
     confidence: float
     activity_context: str
-    user_label: Literal["false_alarm", "valid_test", "unreviewed"] = "false_alarm"
+    user_label: Literal["false_alarm", "valid_test", "unreviewed"] = "unreviewed"
     notes: str = ""
 
 

@@ -19,26 +19,81 @@ from .models import (
 )
 
 
-DISTRESS_PATTERNS = [
-    r"\bstop\b.*\bno\b",
+# Unambiguous non-consent / distress phrases. These ALWAYS trigger High Alert,
+# regardless of sensitivity or activity context.
+STRONG_DISTRESS_PATTERNS = [
+    r"\bhelp me\b",
+    r"\bsomeone help\b",
+    r"\bsomebody help\b",
+    r"\bstop it\b",
+    r"\bstop that\b",
+    r"\bplease stop\b",
+    r"\bstop touching me\b",
     r"\bi said no\b",
-    r"\blet go of me\b",
-    r"\bget off me\b",
+    r"\bno means no\b",
+    r"\blet (?:me )?go\b",
+    r"\bget off(?: of)? me\b",
+    r"\bget away from me\b",
+    r"\bget your hands off\b",
     r"\bdon'?t touch me\b",
     r"\bleave me alone\b",
-    r"\bplease stop\b",
-    r"\bhelp me\b",
+    r"\bback off\b",
+    r"\byou'?re hurting me\b",
+    r"\bi don'?t want (?:to|this)\b",
     r"\bi do not consent\b",
-    r"\bnot okay\b",
+    r"\bi don'?t consent\b",
+    r"\bcall (?:the )?(?:police|911|cops)\b",
 ]
 
-NEAR_MISS_PATTERNS = [
-    r"\bstop\b",
-    r"\bno way\b",
-    r"\bwait\b",
-    r"\bhelp\b",
-    r"\boh no\b",
+# Softer distress cues: trigger when they clear the sensitivity threshold.
+DISTRESS_PATTERNS = [
+    r"\bstop\b.*\bno\b",
+    r"\bnot okay\b",
+    r"\bget out\b",
+    r"\bwhat are you doing\b",
 ]
+
+# Softer cues, weighted by how strongly they suggest distress on their own.
+SOFT_CUES: dict[str, float] = {
+    "help": 0.62,
+    "don't": 0.46,
+    "stop": 0.5,
+    "ow": 0.44,
+    "ouch": 0.44,
+    "no": 0.38,
+    "oh no": 0.36,
+    "please": 0.3,
+    "wait": 0.26,
+    "hey": 0.2,
+    "no way": 0.18,
+}
+DISTRESS_WORDS = {"help", "stop", "no", "don't", "please"}
+NOISY_CONTEXTS = {"concert", "party", "movie", "workout"}
+
+
+def score_soft_cues(text: str, context: str) -> tuple[float, str]:
+    """Graded 0-1 distress score for phrases that aren't unambiguous on their own.
+    Repetition, exclamation and stacking several cues raise it; noisy settings lower it."""
+    t = text.lower()
+    hits: list[tuple[str, float, int]] = []
+    for cue, weight in SOFT_CUES.items():
+        n = len(re.findall(rf"\b{re.escape(cue)}\b", t))
+        if n:
+            hits.append((cue, weight, n))
+    if not hits:
+        return 0.0, ""
+    hits.sort(key=lambda h: h[1], reverse=True)
+    top_cue, top_w, top_n = hits[0]
+    total = sum(n for _, _, n in hits)
+    score = top_w
+    score += 0.1 * min(top_n - 1, 3)          # "help help" > "help"
+    score += 0.05 * min(total - top_n, 3)     # several different cues together
+    score += 0.06 if "!" in text else 0.0
+    score -= 0.08 if context in NOISY_CONTEXTS else 0.0
+    words = re.findall(r"[a-z']+", t)
+    if len(words) > 12:                        # buried in a long casual sentence
+        score -= 0.06
+    return round(max(0.05, min(score, 0.94)), 2), top_cue
 
 
 class _TranscriptOutput(BaseModel):
@@ -100,6 +155,35 @@ class GeminiSafetyService:
                     analysis_mode="offline_heuristic",
                 )
 
+        repeated = re.search(r"\b(help|stop|no)\b(?:[\s,!.]+\1\b)+", normalized)
+        if repeated:
+            return TriggerEvaluation(
+                triggered=True,
+                confidence=0.93,
+                trigger_type="non_consent_distress",
+                matched_cue=repeated.group(0),
+                transcript_snippet=text,
+                near_miss=False,
+                rationale=f'Heard "{repeated.group(1)}" repeated, a strong sign of distress.',
+                model_used="offline-heuristic",
+                analysis_mode="offline_heuristic",
+            )
+
+        for pat in STRONG_DISTRESS_PATTERNS:
+            m = re.search(pat, normalized)
+            if m:
+                return TriggerEvaluation(
+                    triggered=True,
+                    confidence=0.95,
+                    trigger_type="non_consent_distress",
+                    matched_cue=m.group(0),
+                    transcript_snippet=text,
+                    near_miss=False,
+                    rationale=f"Heard \"{m.group(0)}\", a clear distress or non-consent phrase.",
+                    model_used="offline-heuristic",
+                    analysis_mode="offline_heuristic",
+                )
+
         for pat in DISTRESS_PATTERNS:
             m = re.search(pat, normalized)
             if m:
@@ -121,20 +205,24 @@ class GeminiSafetyService:
                     analysis_mode="offline_heuristic",
                 )
 
-        for pat in NEAR_MISS_PATTERNS:
-            m = re.search(pat, normalized)
-            if m:
-                return TriggerEvaluation(
-                    triggered=False,
-                    confidence=0.45,
-                    trigger_type="near_miss",
-                    matched_cue=m.group(0),
-                    transcript_snippet=text,
-                    near_miss=True,
-                    rationale=f"Ambiguous word '{m.group(0)}' during '{config.activity_context}'; logged for calibration.",
-                    model_used="offline-heuristic",
-                    analysis_mode="offline_heuristic",
-                )
+        soft_score, soft_cue = score_soft_cues(text, config.activity_context)
+        if soft_cue:
+            triggered = soft_score >= config.sensitivity
+            return TriggerEvaluation(
+                triggered=triggered,
+                confidence=soft_score,
+                trigger_type="non_consent_distress" if triggered else "near_miss",
+                matched_cue=soft_cue,
+                transcript_snippet=text,
+                near_miss=not triggered,
+                rationale=(
+                    f'"{soft_cue}" scored {soft_score:.2f}, above your sensitivity ({config.sensitivity:.2f}).'
+                    if triggered
+                    else f'"{soft_cue}" scored {soft_score:.2f}, below your sensitivity ({config.sensitivity:.2f}). Saved for review.'
+                ),
+                model_used="offline-heuristic",
+                analysis_mode="offline_heuristic",
+            )
 
         return TriggerEvaluation(
             triggered=False,
@@ -232,6 +320,10 @@ class GeminiSafetyService:
             parsed = TriggerEvaluation.model_validate_json(interaction.output_text)
             parsed.model_used = settings.grabbit_trigger_model
             parsed.analysis_mode = "live_gemini"
+            if not parsed.triggered:
+                fallback = self._heuristic_eval(utterance, config)
+                if fallback.triggered:
+                    return fallback
             return parsed
         except Exception:
             return self._heuristic_eval(utterance, config)
@@ -287,12 +379,19 @@ class GeminiSafetyService:
         fp_rate = round(len(false_alarms) / max(len(near_misses), 1), 2)
         noisy_contexts = {"concert", "party", "workout", "movie"}
         rec_sens = config.sensitivity
-        if fp_rate >= 0.5 and config.activity_context in noisy_contexts:
+        should_trigger = [m for m in near_misses if m.user_label == "valid_test"]
+        if should_trigger:
+            # User says these were real: lower the bar to just below the strongest one missed.
+            rec_sens = max(0.35, round(min(config.sensitivity, max(m.confidence for m in should_trigger)) - 0.02, 2))
+        elif fp_rate >= 0.5 and config.activity_context in noisy_contexts:
             rec_sens = min(0.9, round(config.sensitivity + 0.06, 2))
 
         suggested = []
         for m in false_alarms:
             cue = m.matched_cue.strip()
+            snippet_words = set(re.findall(r"[a-z']+", m.transcript_snippet.lower()))
+            if snippet_words & DISTRESS_WORDS:
+                continue  # never suggest ignoring calls for help
             if cue and cue.lower() not in [e.lower() for e in config.excluded_phrases] and cue not in suggested:
                 if len(cue.split()) >= 2 or m.activity_context in noisy_contexts:
                     suggested.append(m.transcript_snippet[:48].strip())

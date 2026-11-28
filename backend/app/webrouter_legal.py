@@ -107,10 +107,11 @@ def _build_baseline_packet(jurisdiction: str, lat: float, lon: float, provider: 
     )
 
 
-def _query_webrouter_sync(jurisdiction: str) -> tuple[str, list[dict[str, str]]]:
+def _query_webrouter_sync(jurisdiction: str, lat: float | None = None, lon: float | None = None) -> tuple[str, list[dict[str, str]]]:
+    near = f" near {lat:.4f},{lon:.4f}" if lat is not None and lon is not None else ""
     queries = [
         (f"{jurisdiction} recording conversation consent law criminal code evidence admissibility", "recording_law"),
-        (f"{jurisdiction} sexual assault nurse examiner SANE hospital emergency crisis hotline", "sane_hospital"),
+        (f"sexual assault treatment centre SANE hospital{near} {jurisdiction} 24 hour crisis line", "sane_hospital"),
     ]
     extracted_docs: list[dict[str, str]] = []
     provider_used = "unavailable"
@@ -156,7 +157,7 @@ async def generate_legal_packet(lat: float, lon: float, jurisdiction: str = "") 
     baseline = _build_baseline_packet(resolved, lat, lon)
 
     try:
-        provider_used, extracted_docs = await asyncio.to_thread(_query_webrouter_sync, resolved)
+        provider_used, extracted_docs = await asyncio.to_thread(_query_webrouter_sync, resolved, lat, lon)
     except Exception:
         provider_used, extracted_docs = "baseline_cache", []
 

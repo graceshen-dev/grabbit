@@ -13,16 +13,16 @@ import {
   Mic,
   MicOff,
   Minimize2,
-  Phone,
   RefreshCw,
+  RotateCw,
   Send,
   ShieldCheck,
-  Vibrate,
 } from "lucide-react";
 import { api } from "../api";
 import { listenForAlertSounds } from "../edgeImpulse";
 import { LocationMap } from "./LocationMap";
 import { ResourceList } from "./ResourceList";
+import { RotatedVideo } from "./RotatedVideo";
 import type {
   GpsPoint,
   HardwareStatus,
@@ -51,7 +51,6 @@ interface Props {
   onRefresh: () => Promise<void>;
   onOpenVault: (incidentId?: string) => void;
   onNavigate: (section: GuardSection) => void;
-  onOpenContacts: () => void;
   onRequestLocation: () => void;
   onCaptureChange?: (state: { mic: boolean; camera: boolean }) => void;
 }
@@ -140,7 +139,6 @@ export const LiveGuardView: React.FC<Props> = ({
   onRefresh,
   onOpenVault,
   onNavigate,
-  onOpenContacts,
   onRequestLocation,
   onCaptureChange,
 }) => {
@@ -757,6 +755,10 @@ export const LiveGuardView: React.FC<Props> = ({
     loadNearby();
   }, [section, gps.lat, gps.lon, loadNearby]);
 
+  const rotation = ((config.camera_rotation ?? 0) % 360 + 360) % 360;
+  const rotateCamera = () =>
+    api.updateConfig({ ...config, camera_rotation: (rotation + 90) % 360 }).then(onRefresh);
+
   const handleManualTrigger = async () => {
     setBusy(true);
     try {
@@ -799,7 +801,7 @@ export const LiveGuardView: React.FC<Props> = ({
         )}
 
       {/* ---------------- HOME ---------------- */}
-      <div className="view home-view" hidden={section !== "home"}>
+      <div className="view" hidden={section !== "home"}>
         <div className="home-hero">
           <span className="home-state">
             <span className={`dot ${hardware.stealth_mode ? "stealth" : ""}`} />
@@ -828,11 +830,6 @@ export const LiveGuardView: React.FC<Props> = ({
           {!locLive && <span className="home-where__note">approx.</span>}
         </button>
 
-        <button type="button" className="contacts-shortcut" onClick={onOpenContacts}>
-          <span className="contacts-shortcut-icon"><Phone size={16} aria-hidden="true" /></span>
-          Edit trusted contacts
-        </button>
-
         <div className="control-list" role="group" aria-label="Protection settings">
           <div className="control-row">
             <div className="control-text">
@@ -852,7 +849,7 @@ export const LiveGuardView: React.FC<Props> = ({
           <div className="control-row">
             <div className="control-text">
               <span className="control-label" id="ctl-stealth">Stealth</span>
-              <span className="control-hint">Clip won't light up or vibrate</span>
+              <span className="control-hint">Clip's light stays off so it can't be noticed</span>
             </div>
             <button
               className="switch"
@@ -865,9 +862,6 @@ export const LiveGuardView: React.FC<Props> = ({
         </div>
 
         <div className="home-links">
-          <button className="text-link" disabled={hardware.stealth_mode} onClick={() => api.buzzHaptic().then(onRefresh)}>
-            <Vibrate size={14} /> {hardware.vibrating ? "Buzzing…" : "Test buzz"}
-          </button>
           {lastIncident && (
             <button className="text-link" onClick={() => onOpenVault(lastIncident.id)}>
               Last record ·{" "}
@@ -884,7 +878,7 @@ export const LiveGuardView: React.FC<Props> = ({
 
         <section className="card">
           <div className="video-wrap" style={{ marginBottom: 10 }}>
-            <video ref={videoRef} autoPlay muted playsInline className="video-box" style={{ display: cameraStream ? "block" : "none" }} />
+            <RotatedVideo ref={videoRef} rotation={rotation} aspect={rotation % 180 ? 3 / 4 : 4 / 3} hidden={!cameraStream} autoPlay muted playsInline />
             {cameraStream && isAlert && <span className="rec-badge">REC</span>}
             {!cameraStream && (
               <div className="video-placeholder">
@@ -904,6 +898,11 @@ export const LiveGuardView: React.FC<Props> = ({
               <Camera size={17} /> {previewCam ? "Hide camera" : "Test camera"}
             </button>
           </div>
+          {cameraStream && (
+            <button className="btn btn-ghost btn-sm btn-block" style={{ marginTop: 6 }} onClick={rotateCamera}>
+              <RotateCw size={15} /> Rotate picture
+            </button>
+          )}
           {deviceStatus && <p className="hint-text" role="status" style={{ marginTop: 10, color: "var(--berry-deep)" }}>{deviceStatus}</p>}
         </section>
 
@@ -1119,7 +1118,7 @@ export const LiveGuardView: React.FC<Props> = ({
               <p className="overlay-sub">Saving video, audio and your location.</p>
 
               <div className="overlay-video-wrap">
-                <video ref={overlayVideoRef} autoPlay muted playsInline className="overlay-video" style={{ display: cameraStream ? "block" : "none" }} />
+                <RotatedVideo ref={overlayVideoRef} rotation={rotation} aspect={16 / 10} radius={16} hidden={!cameraStream} autoPlay muted playsInline />
                 {!cameraStream && <div className="overlay-video-empty">{deviceStatus || "Starting camera…"}</div>}
               </div>
 

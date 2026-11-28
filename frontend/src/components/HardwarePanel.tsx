@@ -8,6 +8,15 @@ interface Props {
   onRefresh: () => Promise<void>;
 }
 
+const BLE_LABEL: Record<string, string> = {
+  off: "Bluetooth off",
+  starting: "Starting Bluetooth…",
+  scanning: "Looking for clip…",
+  connecting: "Connecting…",
+  connected: "Clip connected",
+  error: "Bluetooth problem",
+};
+
 export const HardwarePanel: React.FC<Props> = ({ hardware, onRefresh }) => {
   const [esp32Input, setEsp32Input] = useState(hardware.esp32_base_url);
 
@@ -17,11 +26,26 @@ export const HardwarePanel: React.FC<Props> = ({ hardware, onRefresh }) => {
         <summary>
           <span className="sum-icon"><Cpu size={16} /></span>
           Clip hardware
-          <span className="sum-meta">{hardware.esp32_mode === "PHYSICAL" ? "Connected" : "Digital twin"}</span>
+          <span className="sum-meta">{BLE_LABEL[hardware.ble_state ?? "off"]}</span>
           <span className="chev"><ChevronRight size={16} /></span>
         </summary>
         <div className="disclosure-body stack">
-          <p className="hint-text">Test the clip's modes or connect a physical ESP32.</p>
+          <div className={`ble-status ble-${hardware.ble_state ?? "off"}`} role="status">
+            <span className="ble-dot" aria-hidden="true" />
+            <div style={{ minWidth: 0 }}>
+              <strong>{BLE_LABEL[hardware.ble_state ?? "off"]}</strong>
+              <span>
+                {hardware.ble_state === "connected"
+                  ? hardware.ble_last_packet
+                    ? `Last from clip: ${hardware.ble_last_packet}`
+                    : `${hardware.ble_device || "SafetyClip"} over Bluetooth`
+                  : hardware.ble_state === "error"
+                  ? hardware.ble_error
+                  : "Turn the clip on. Hold the yellow button 1.5s for an alert."}
+              </span>
+            </div>
+          </div>
+          <p className="hint-text">Test the clip's modes below.</p>
           <div className="row-3">
             <button
               className="btn btn-secondary btn-sm btn-block"

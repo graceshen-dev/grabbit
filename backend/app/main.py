@@ -1,14 +1,12 @@
 from __future__ import annotations
 
-import asyncio
-import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal, Optional
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .audio_video_bridge import bridge
 from .config import settings
@@ -46,67 +44,11 @@ class ConnectionHub:
 ws_hub = ConnectionHub()
 
 
-async def _supervise_ble_bridge(stop: asyncio.Event) -> None:
-    """Keep `python -m app.ble_bridge` running; restart it if it exits or crashes."""
-    import sys
-
-    backend_dir = Path(__file__).resolve().parents[1]
-    delay = 2.0
-    crashes = 0
-    while not stop.is_set():
-        hardware_manager.status.ble_state = "starting"
-        proc = await asyncio.create_subprocess_exec(
-            sys.executable, "-m", "app.ble_bridge", cwd=str(backend_dir),
-            env={**os.environ, "GRABBIT_BLE_NAME": settings.ble_device_name},
-        )
-        _ble_proc["proc"] = proc
-        stopper = asyncio.create_task(stop.wait())
-        waiter = asyncio.create_task(proc.wait())
-        await asyncio.wait({stopper, waiter}, return_when=asyncio.FIRST_COMPLETED)
-        if stop.is_set():
-            if proc.returncode is None:
-                proc.terminate()
-                try:
-                    await asyncio.wait_for(proc.wait(), 3)
-                except asyncio.TimeoutError:
-                    proc.kill()
-            break
-        stopper.cancel()
-        code = proc.returncode
-        killed_by_macos = code in (-6, 134)  # SIGABRT: process not allowed to use Bluetooth
-        crashes = crashes + 1 if killed_by_macos else 0
-        if crashes >= 2:
-            hardware_manager.status.ble_state = "error"
-            hardware_manager.status.ble_error = BLE_PERMISSION_HELP
-            await ws_hub.broadcast({"type": "hardware_status", "hardware": hardware_manager.status.model_dump()})
-            return  # stop retrying; the user can run the bridge from Terminal instead
-        hardware_manager.status.ble_state = "error"
-        hardware_manager.status.ble_error = f"Bluetooth bridge exited ({code}); restarting."
-        await ws_hub.broadcast({"type": "hardware_status", "hardware": hardware_manager.status.model_dump()})
-        await asyncio.sleep(delay)
-        delay = min(delay * 2, 30.0)
-
-
-_ble_proc: dict = {}
-BLE_PERMISSION_HELP = (
-    "macOS won't let this app use Bluetooth. Double-click 'Start Clip Bluetooth.command' in the "
-    "grabbit folder (opens Terminal) and click Allow when asked."
-)
-
-
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     hardware_manager.set_broadcaster(ws_hub.broadcast)
     bridge.start_optional_local_devices()
-    stop = asyncio.Event()
-    ble_task = asyncio.create_task(_supervise_ble_bridge(stop)) if settings.ble_enabled else None
     yield
-    stop.set()
-    if ble_task:
-        try:
-            await asyncio.wait_for(ble_task, 5)
-        except Exception:
-            pass
 
 
 app = FastAPI(
@@ -138,6 +80,7 @@ class Esp32EventRequest(BaseModel):
 class TriggerRequest(BaseModel):
     reason: str = "Manual tactile high-alert activation"
     source: str = "manual_button"
+    confidence: float = Field(default=1.0, ge=0, le=1)
 
 
 class StealthRequest(BaseModel):
@@ -249,29 +192,6 @@ async def configure_esp32(req: Esp32ConfigRequest):
     return await hardware_manager.configure_esp32_url(req.esp32_base_url)
 
 
-class BleStatusRequest(BaseModel):
-    state: Literal["off", "starting", "scanning", "connecting", "connected", "error"]
-    device: str = ""
-    error: str = ""
-    last_packet: str = ""
-
-
-@app.post("/api/ble/status")
-async def ble_status(req: BleStatusRequest):
-    st = hardware_manager.status
-    changed = (st.ble_state, st.ble_last_packet) != (req.state, req.last_packet or st.ble_last_packet)
-    st.ble_state = req.state
-    st.ble_device = req.device or st.ble_device
-    st.ble_error = req.error if req.state == "error" else ""
-    if req.last_packet:
-        st.ble_last_packet = req.last_packet
-    st.esp32_connected = req.state == "connected"
-    st.esp32_mode = "PHYSICAL" if req.state == "connected" else ("PHYSICAL" if st.esp32_base_url else "DIGITAL_TWIN")
-    if changed:
-        await ws_hub.broadcast({"type": "hardware_status", "hardware": st.model_dump()})
-    return st
-
-
 @app.post("/api/hardware/esp32-event")
 async def esp32_event(req: Esp32EventRequest):
     normalized_mode = (req.mode or "").strip().lower().replace("_", "-")
@@ -294,9 +214,7 @@ async def esp32_event(req: Esp32EventRequest):
         if hardware_manager.status.state != AlertState.HIGH_ALERT:
             inc = await bridge.activate_high_alert(
                 trigger_source=req.source,
-                trigger_reason=(
-                    "Panic button held on the clip" if "panic" in req.source else "High alert from the clip"
-                ),
+                trigger_reason="ESP32 High Alert trigger",
                 matched_cue="ESP32_HIGH_ALERT",
                 confidence=1.0,
             )
@@ -311,15 +229,19 @@ async def esp32_event(req: Esp32EventRequest):
 
 @app.post("/api/hardware/trigger")
 async def trigger_high_alert(req: TriggerRequest):
+    is_sound_detection = req.source == "edge_impulse"
+    if is_sound_detection and req.reason != "screams":
+        raise HTTPException(status_code=422, detail="Unsupported High Alert sound")
+
     if hardware_manager.status.state == AlertState.HIGH_ALERT and bridge.active_incident_id:
         existing = vault.get_incident(bridge.active_incident_id)
         return {"hardware": hardware_manager.status, "incident": existing}
 
     inc = await bridge.activate_high_alert(
         trigger_source=req.source,
-        trigger_reason=req.reason,
-        matched_cue="MANUAL_TRIGGER",
-        confidence=1.0,
+        trigger_reason=f"Edge Impulse sound detection ({req.reason})" if is_sound_detection else req.reason,
+        matched_cue=req.reason if is_sound_detection else "MANUAL_TRIGGER",
+        confidence=req.confidence if is_sound_detection else 1.0,
     )
     await ws_hub.broadcast({"type": "incident_created", "incident": inc.model_dump()})
     return {"hardware": hardware_manager.status, "incident": inc}
@@ -336,6 +258,11 @@ async def switch_to_standby():
 @app.post("/api/hardware/stealth")
 async def set_stealth(req: StealthRequest):
     return await hardware_manager.set_stealth(req.enabled)
+
+
+@app.post("/api/hardware/buzz")
+async def buzz_haptic():
+    return await hardware_manager.pulse_haptic()
 
 
 @app.post("/api/hardware/sensors")

@@ -22,9 +22,6 @@ class Settings(BaseSettings):
     exa_api_key: str = ""
 
     esp32_base_url: str = ""
-    # Bluetooth LE clip (see hardware/main/config.h)
-    ble_enabled: bool = True
-    ble_device_name: str = "SafetyClip"
     esp32_ws_url: str = ""
 
     default_lat: float = 43.4775

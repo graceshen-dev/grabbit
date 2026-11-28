@@ -1,13 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Archive, Bluetooth, BluetoothConnected, Camera, CloudOff, Home, MapPin, Mic, Settings, Wifi } from "lucide-react";
+import { Archive, Camera, CloudOff, Home, MapPin, Mic, Settings, Vibrate, Wifi } from "lucide-react";
 import { api } from "./api";
 import { CalibrationView } from "./components/CalibrationView";
 import { EvidenceVaultView } from "./components/EvidenceVaultView";
 import { HardwarePanel } from "./components/HardwarePanel";
 import { LiveGuardView, type GpsStatus, type GuardSection } from "./components/LiveGuardView";
+import { TrustedContactsView } from "./components/TrustedContactsView";
 import type { AppSnapshot, IncidentRecord, NearMissLog, TriggerEvaluation } from "./types";
 
-type TabId = "home" | "listen" | "map" | "vault" | "settings";
+type TabId = "home" | "listen" | "map" | "vault" | "settings" | "contacts";
 
 const GUARD_TABS: TabId[] = ["home", "listen", "map"];
 
@@ -148,21 +149,15 @@ export const App: React.FC = () => {
 
             {hw && (
               <div className="indicators" role="group" aria-label="Clip status">
-                <span
-                  className={`ind ${hw.ble_state === "connected" ? "live" : hw.ble_state === "error" ? "hot-soft" : "off"}`}
-                  title={
-                    hw.ble_state === "connected"
-                      ? `Clip connected over Bluetooth`
-                      : hw.ble_state === "error"
-                      ? "Clip Bluetooth problem (see Settings)"
-                      : "Looking for the clip…"
-                  }
-                  aria-label={hw.ble_state === "connected" ? "Clip connected" : "Clip not connected"}
-                >
-                  {hw.ble_state === "connected" ? <BluetoothConnected size={14} /> : <Bluetooth size={14} />}
-                </span>
                 <span className="ind" title={`LED ${hw.led_color.toLowerCase()}`} aria-label={`LED ${hw.led_color.toLowerCase()}`}>
                   <span className={`ind-led ${hw.led_color}`} />
+                </span>
+                <span
+                  className={`ind ${hw.stealth_mode ? "off" : hw.vibrating ? "hot" : ""}`}
+                  title={hw.stealth_mode ? "Vibration off (stealth)" : "Vibration ready"}
+                  aria-label={hw.stealth_mode ? "Vibration off" : "Vibration ready"}
+                >
+                  <Vibrate size={14} />
                 </span>
                 <span
                   className={`ind ${capture.mic ? "live" : "off"}`}
@@ -200,13 +195,6 @@ export const App: React.FC = () => {
               </div>
             )}
 
-            {!snapshot && !error && (
-              <div className="app-loading" role="status">
-                <img src="/logo.svg" alt="" aria-hidden="true" />
-                <span>Connecting to Grabbit…</span>
-              </div>
-            )}
-
             {/* Always mounted so listening and recording continue across tabs */}
             {snapshot && (
               <LiveGuardView
@@ -226,6 +214,7 @@ export const App: React.FC = () => {
                   setTab("vault");
                 }}
                 onNavigate={(s) => setTab(s)}
+                onOpenContacts={() => setTab("contacts")}
                 onRequestLocation={requestLocation}
                 onCaptureChange={setCapture}
               />
@@ -245,6 +234,10 @@ export const App: React.FC = () => {
                   onExit={() => setTab("home")}
                 />
               </div>
+            )}
+
+            {snapshot && tab === "contacts" && (
+              <TrustedContactsView config={snapshot.trigger_config} onRefresh={refreshAll} onBack={() => setTab("home")} />
             )}
 
             {snapshot && tab === "settings" && (

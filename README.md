@@ -1,152 +1,59 @@
-<div align="left">
+# Grabbit — Discreet Wearable Evidence Logger & Legal Companion
 
-# 🐰🥕 GRABBIT
-
-**Discreet Wearable Evidence Logger and Legal Companion**
-
-*Inspired by Judy Hopps' carrot pen: an everyday hair claw clip prototype that captures tamper-resistant audio, video, and GPS evidence on trigger and attaches jurisdiction-specific legal and survivor care guidance.*
-
-' 🔵 Hardware: ESP32 + BLE` • `🟣 AI: Edge Impulse + Gemini` • `🟠 Backend: FastAPI + Firebase`
-
-[System Architecture](#system-architecture) • [BLE State Protocol](#ble-state-protocol) • [Quick Start](#quick-start) • [Testing](#testing)
-
-</div>
-
----
-
-> [!IMPORTANT]
-> **Privacy-First Standby Design:** While in Standby Mode, Grabbit holds a rolling 6-second audio buffer strictly in volatile RAM (`STANDBY_BUFFER_CHUNKS`), continuously overwriting data so `0 B` is written to disk unless an explicit physical or acoustic trigger occurs.
-
-## Overview
-
-Most personal safety devices focus solely on live SOS alerts or physical deterrence, leaving survivors without verifiable documentation afterward. Grabbit bridges that gap by combining a discreet wearable hair claw clip with local acoustic threat detection, cryptographic hashing, and automated legal synthesis.
-
-~~~text
-+-----------------------------------------------------------------------------+
-
-| 1. WEARABLE & HARDWARE LAYER                                                |
-|                                                                             |
-|  [ Hair Claw Clip + Wireless Mic ] ---> [ USB-C Dock / Edge Gateway ]       |
-|                                                                             |
-|  [ ESP32 Breadboard Hub ] <=== BLE / HTTP ===> [ Companion Web App ]        |
-|    |-- Mode Button (GPIO 32) + Panic Button (GPIO 33)                       |
-|    +-- Green / Red Status LEDs (GPIO 26 / 27, dark in Stealth Mode)         |
-+-----------------------------------------------------------------------------+
-                                      |
-                                      v
-+-----------------------------------------------------------------------------+
-
-| 2. EDGE AI & CLOUD INTELLIGENCE LAYER                                       |
-|                                                                             |
-|  [ Edge Impulse (Local) ]  ---> Detects screams, gunshots, and impacts      |
-|  [ Gemini Role 1 ]         ---> Evaluates safe-words & non-consent cues     |
-|  [ Gemini Role 2 ]         ---> Tunes sensitivity via near-miss logs        |
-|  [ Nimble WebRouter ]      ---> Pulls GPS-specific laws & SANE resources    |
-+-----------------------------------------------------------------------------+
-                                      |
-                                      v
-+-----------------------------------------------------------------------------+
-
-| 3. TAMPER-RESISTANT EVIDENCE VAULT                                          |
-|                                                                             |
-|  [ Synchronized Audio/Video ] + [ GPS Trail ] + [ SHA-256 Manifests ]       |
-+-----------------------------------------------------------------------------+
-~~~
+> Inspired by Judy Hopps' carrot pen: a discreet hair claw clip prototype that captures tamper-resistant audio, video, and GPS evidence on trigger and attaches jurisdiction-specific legal & survivor care resources via **Gemini** and **Nimble WebRouter**.
 
 ---
 
 ## System Architecture
 
-| Layer | Directory | Core Components | Key Capabilities |
-| :--- | :--- | :--- | :--- |
-| **Wearable & Control Hub** | `firmware/` | Hair claw clip, wireless mic transmitter, ESP32 (`hardware/main`), green/red LEDs, mode + panic buttons | Panic button trigger over Bluetooth, Stealth Mode (LEDs dark), plus a built-in **Virtual ESP32 Digital Twin** |
-| **Edge & Cloud Backend** | `backend/` | FastAPI, Edge Impulse classifier, Gemini API (`google-genai`), Nimble WebRouter, Supabase | Ephemeral RAM buffer, non-verbal threat detection, contextual safe-word analysis, and cryptographic SHA-256 manifests |
-| **Companion Web App** | `frontend/` | React / Vite minimalistic pastel purple and butter-yellow interface | Live Guard radar, browser mic and Logitech webcam bridge, Calibration Studio, and Evidence Vault viewer |
+1. **Hardware & Wearable Layer (`firmware/`)**
+   - **Wearable Unit**: Hair claw clip + Wireless Influencer Mic Transmitter.
+   - **Control Hub (`firmware/grabbit_esp32/grabbit_esp32.ino`)**: ESP32 microcontroller with tactile push button (`GPIO 13`), Green/Red RGB status LED (`GPIO 25/26/27`) with **Stealth Mode**, and coin vibration motor (`GPIO 14`) for tactile confirmation buzz.
+   - **Edge Gateway Sensors**: Wireless Mic Receiver + Logitech USB Webcam connected to your laptop/phone (plus built-in **Virtual ESP32 Digital Twin** when no physical ESP32 is connected).
 
-### Dual-Tier AI Pipeline
+2. **Edge & Cloud Backend (`backend/`)**
+   - **Ephemeral Standby Buffer**: Holds rolling 6-second audio chunks strictly in RAM (`STANDBY_BUFFER_CHUNKS`), overwriting continuously with `0 B` saved to disk unless triggered.
+   - **Gemini Role 1 — Real-Time Contextual Trigger Detection**: Evaluates rolling audio chunks (`gemini-3.5-flash-lite` by default) via the `google-genai` Interactions API for custom safe-words and semantic non-consent/distress cues.
+   - **Gemini Role 2 — Activity Calibration**: Logs non-emergency near-misses across contexts (`concert`, `party`, `movie`, `workout`) and tunes sensitivity & exclusions (`gemini-4-hydrogen`).
+   - **Nimble WebRouter + Gemini — Post-Incident Legal Packet**: Uses `WebRouter` (`router.search()` + `router.extract(format="markdown")`) with live GPS coordinates to pull local recording consent laws, SANE hospital intake centres, crisis hotlines, and admissibility guidelines.
+   - **Evidence Vault**: Stores audio/video, live GPS trail, and cryptographic **SHA-256** manifests (`audio_sha256`, `video_sha256`, `manifest_sha256`) locally in `backend/data/vault/` with optional **Supabase** cloud sync.
 
-* **Local Acoustic Threat Detection (Edge Impulse):** Runs offline on the edge gateway to classify non-verbal danger cues (`scream`, `gunshot_bang`, `impact_shatter`, `ambient_noise`) with minimal latency.
-* **Contextual Trigger & Calibration (Gemini API):** Evaluates rolling audio chunks (`gemini-3.5-flash-lite`) for custom safe-words and semantic non-consent phrases, while logging everyday near-misses (`concert`, `party`, `movie`, `workout`) to refine sensitivity (`gemini-4-hydrogen`).
-* **Jurisdiction Legal Synthesis (Nimble WebRouter + Gemini):** Queries `router.search()` and `router.extract(format="markdown")` using live GPS coordinates to attach local recording consent laws, SANE hospital intake locations, crisis hotlines, and evidence admissibility guidelines.
-
----
-
-## BLE State Protocol
-
-Hardware state transitions between the ESP32 and Companion App use a compact 4-byte packet (`[mode, stealth, source, seq]`):
-
-| Byte | Field | Values |
-| :--- | :--- | :--- |
-| `0` | **Mode** | `0` = Stealth-Off, `1` = Standby (Listening), `2` = High Alert (Recording) |
-| `1` | **Stealth Flag** | `0` = LEDs on, `1` = LEDs dark |
-| `2` | **Source** | `0` = Boot, `1` = MODE button, `2` = PANIC button, `3` = App / Edge AI |
-| `3` | **Sequence** | Rolling `0-255` counter incrementing on each state transition |
-
-~~~text
-02 00 02 05  ->  High Alert, LEDs active, triggered by PANIC button (change #5)
-02 01 02 06  ->  High Alert triggered silently while in Stealth Mode (change #6)
-01 00 01 07  ->  Returned to Standby via MODE button (change #7)
-~~~
+3. **Companion Web App (`frontend/`)**
+   - Designed with a calm **pastel purple & butter-yellow big minimalistic interface** across three views:
+     - **Live Guard**: Hardware digital twin, LED/Stealth/Haptic controls, live browser mic + Logitech webcam bridge, Voice Cue simulator, and Live GPS radar.
+     - **Calibration Studio**: Custom safe-words, exclusion list, sensitivity slider, near-miss log, and one-click Gemini calibration.
+     - **Evidence Vault & Legal Packet**: Synchronized audio/video playback, SHA-256 integrity verifier, AI transcript with highlighted non-consent cues, and the WebRouter Jurisdiction Legal Packet.
 
 ---
 
 ## Quick Start
 
-### 1. Configure Environment Variables
-
-Copy `.env.example` to `.env` in the repository root and configure your keys:
-
-~~~bash
+### 1. Configure Environment
+Copy `.env.example` to `.env` in the repo root and add your keys:
+```bash
 cp .env.example .env
-~~~
+```
+- `GEMINI_API_KEY`: Enables live Gemini audio trigger detection, calibration, and legal synthesis (offline heuristic mode runs automatically when unset).
+- `NIMBLE_API_KEY` / `TAVILY_API_KEY` / `EXA_API_KEY`: Optional provider keys for Nimble WebRouter live web extraction (waterloo/ontario baseline cache is built-in as fallback).
+- `ESP32_BASE_URL`: Optional `http://<ESP32_IP>` after flashing `firmware/grabbit_esp32/grabbit_esp32.ino`.
 
-<details>
-<summary><strong>View Supported Environment Variables</strong></summary>
-
-| Variable | Required | Description |
-| :--- | :--- | :--- |
-| `GEMINI_API_KEY` | Recommended | Enables live Gemini audio trigger detection, calibration, and legal synthesis (falls back to offline heuristic mode when unset). |
-| `NIMBLE_API_KEY` | Optional | Enables live web extraction via Nimble WebRouter (includes a built-in Waterloo/Ontario baseline cache as fallback). |
-| `TAVILY_API_KEY` / `EXA_API_KEY` | Optional | Alternative search/extract provider keys supported by WebRouter. |
-| `ESP32_BASE_URL` | Optional | Set to `http://<ESP32_IP>` after flashing `firmware/grabbit_esp32/grabbit_esp32.ino`. |
-
-</details>
-
-### 2. Launch the Backend Gateway (Port `8000`)
-
-~~~powershell
+### 2. Start the Backend Gateway (Port 8000)
+```powershell
 cd backend
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
-~~~
+```
 
-### 3. Launch the Companion Web App (Port `5173`)
-
-~~~powershell
+### 3. Start the Companion Web App (Port 5173)
+```powershell
 cd frontend
 npm run dev
-~~~
+```
+Open `http://localhost:5173` in Chrome/Edge to use the Live Guard dashboard, connect your Wireless Mic + Logitech Webcam, test voice cues, and inspect SHA-256 verified legal packets.
 
-> [!TIP]
-> Open `http://localhost:5173` in **Google Chrome** or **Microsoft Edge** to enable Web Bluetooth pairing with your ESP32 alongside live wireless microphone and Logitech webcam capture.
+With the Live Guard microphone armed, the browser runs the Edge Impulse model from `grabbit-wasm-v2-impulse-#2.zip` locally. A sound window is classified only after a sudden volume spike sustained for at least 120 ms, about 12 dB above the recent background and at least −15 dBFS. High Alert requires `screams` to be the top prediction with at least 90% confidence. Microphone access requires localhost or HTTPS.
 
----
-
-## Testing
-
-Verify the API endpoints, ephemeral buffer rules, SHA-256 manifest generation, and legal packet synthesis with `pytest`:
-
-~~~powershell
+### 4. Run Backend Tests
+```powershell
 cd backend
 .\.venv\Scripts\python.exe -m pytest tests\test_api.py -v
-~~~
-
----
-
-## SafetyClip over Bluetooth (`hardware/main`)
-
-The ESP32 firmware in `hardware/main/` advertises as **`SafetyClip`** over Bluetooth LE (UUIDs in `hardware/main/config.h`).
-
-- **Clip → app:** button presses notify a 4-byte packet `[mode, stealth, source, seq]` (mode 0 stealth · 1 standby · 2 high alert; source 1 mode button · 2 panic button). Hold the panic button 1.5 s for High Alert, 3 s to cancel; tap the mode button to toggle stealth.
-- **App → clip:** triggering, stopping, or toggling stealth in the app writes the matching mode byte, so the clip's LEDs stay in sync.
-
-The backend starts `backend/app/ble_bridge.py` automatically and the app shows the link under **Settings → Clip hardware** (and the Bluetooth icon in the header). If macOS blocks Bluetooth for the process running the backend, double-click **`Start Clip Bluetooth.command`** in the repo root (it opens Terminal) and click **Allow** when asked. To turn the bridge off, set `BLE_ENABLED=false` in `.env`.
+```

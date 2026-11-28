@@ -12,6 +12,9 @@ export interface HardwareStatus {
   state: AlertState;
   stealth_mode: boolean;
   led_color: "GREEN" | "RED" | "OFF";
+  haptic_active: boolean;
+  vibrating: boolean;
+  haptic_pulse_count: number;
   esp32_connected: boolean;
   esp32_mode: "PHYSICAL" | "DIGITAL_TWIN";
   esp32_base_url: string;
@@ -22,10 +25,6 @@ export interface HardwareStatus {
   camera_on: boolean;
   webcam_source: string;
   last_transition_source: string;
-  ble_state?: "off" | "starting" | "scanning" | "connecting" | "connected" | "error";
-  ble_device?: string;
-  ble_error?: string;
-  ble_last_packet?: string;
   last_updated: string;
 }
 
@@ -38,7 +37,6 @@ export interface TriggerConfig {
   activity_context: string;
   auto_fetch_legal_packet: boolean;
   gemini_review_consent?: boolean;
-  camera_rotation?: number;
 }
 
 export interface TriggerEvaluation {

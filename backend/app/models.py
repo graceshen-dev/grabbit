@@ -27,6 +27,9 @@ class HardwareStatus(BaseModel):
     state: AlertState = AlertState.STANDBY
     stealth_mode: bool = False
     led_color: Literal["GREEN", "RED", "OFF"] = "GREEN"
+    haptic_active: bool = False
+    vibrating: bool = False
+    haptic_pulse_count: int = 0
     esp32_connected: bool = False
     esp32_mode: Literal["PHYSICAL", "DIGITAL_TWIN"] = "DIGITAL_TWIN"
     esp32_base_url: str = ""
@@ -37,11 +40,6 @@ class HardwareStatus(BaseModel):
     camera_on: bool = False
     webcam_source: str = "Logitech USB Camera"
     last_transition_source: str = "boot"
-    # Bluetooth link to the SafetyClip (hardware/main firmware)
-    ble_state: Literal["off", "starting", "scanning", "connecting", "connected", "error"] = "off"
-    ble_device: str = ""
-    ble_error: str = ""
-    ble_last_packet: str = ""
     last_updated: str = Field(default_factory=utc_now_iso)
 
 
@@ -71,8 +69,6 @@ class TriggerConfig(BaseModel):
     auto_fetch_legal_packet: bool = True
     # Survivor's explicit opt-in before any recording is sent to Gemini for transcription/analysis.
     gemini_review_consent: bool = False
-    # Display rotation for a camera mounted sideways (0/90/180/270). Recordings are never re-encoded.
-    camera_rotation: int = Field(default=0, ge=0, le=270)
 
 
 class TriggerEvaluation(BaseModel):

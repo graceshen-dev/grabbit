@@ -12,24 +12,11 @@ import type {
   TriggerEvaluation,
 } from "./types";
 
-// Fail fast instead of hanging forever if the backend is stuck, so the app can say so.
-const REQUEST_TIMEOUT_MS = 10_000;
-const SLOW_PATHS = ["/legal-packet", "/legal/nearby", "/analyze", "/gemini/check"];
-
 async function jsonReq<T>(url: string, init?: RequestInit): Promise<T> {
-  const timeout = SLOW_PATHS.some((p) => url.includes(p)) ? 90_000 : REQUEST_TIMEOUT_MS;
-  const ctrl = new AbortController();
-  const timer = window.setTimeout(() => ctrl.abort(), timeout);
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
-      ...init,
-      signal: ctrl.signal,
-    });
-  } finally {
-    window.clearTimeout(timer);
-  }
+  const res = await fetch(url, {
+    headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
+    ...init,
+  });
   if (!res.ok) {
     throw new Error(await res.text());
   }
@@ -49,10 +36,10 @@ export const api = {
 
   getState: () => jsonReq<AppSnapshot>("/api/state"),
 
-  triggerHighAlert: (reason = "Manual claw-clip trigger", source = "companion_button") =>
+  triggerHighAlert: (reason = "Manual claw-clip trigger", source = "companion_button", confidence?: number) =>
     jsonReq<{ hardware: HardwareStatus; incident: IncidentRecord }>("/api/hardware/trigger", {
       method: "POST",
-      body: JSON.stringify({ reason, source }),
+      body: JSON.stringify({ reason, source, confidence }),
     }),
 
   returnToStandby: () =>
@@ -72,6 +59,10 @@ export const api = {
       body: JSON.stringify({ mode, stealth, source: "esp32_sync" }),
     }),
 
+  buzzHaptic: () =>
+    jsonReq<HardwareStatus>("/api/hardware/buzz", {
+      method: "POST",
+    }),
 
   configureEsp32: (esp32_base_url: string) =>
     jsonReq<HardwareStatus>("/api/hardware/esp32-config", {

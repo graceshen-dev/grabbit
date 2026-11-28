@@ -15,9 +15,9 @@ class HardwareSyncManager:
     """Manages bidirectional state sync between ESP32 hardware and Edge Gateway.
 
     Rules:
-    - stealth_mode=True : NO LED glow (OFF)
-    - STANDBY           : Green LED (unless stealth); mic_on=True, camera_on=False
-    - HIGH_ALERT        : Red LED (unless stealth); mic_on=True, camera_on=True
+    - stealth_mode=True : NO LED glow (OFF) and NO vibration (vibrating=False, haptic_active=False)
+    - STANDBY           : Green LED + brief pulse (unless stealth); mic_on=True, camera_on=False
+    - HIGH_ALERT        : Red LED + vibrating (unless stealth); mic_on=True, camera_on=True
     """
 
     def __init__(self) -> None:
@@ -51,6 +51,15 @@ class HardwareSyncManager:
         self.status.led_color = self._compute_led(state, stealth)
         self.status.mic_on = True
         self.status.camera_on = state == AlertState.HIGH_ALERT
+        if stealth:
+            self.status.haptic_active = False
+            self.status.vibrating = False
+        elif state == AlertState.HIGH_ALERT:
+            self.status.haptic_active = True
+            self.status.vibrating = True
+        else:
+            self.status.haptic_active = True
+            self.status.vibrating = False
 
     async def configure_esp32_url(self, base_url: str) -> HardwareStatus:
         cleaned = base_url.strip().rstrip("/")
@@ -109,6 +118,8 @@ class HardwareSyncManager:
         async with self._lock:
             self._apply_device_outputs_locked(state, self.status.stealth_mode)
             self.status.last_transition_source = source
+            if not self.status.stealth_mode:
+                self.status.haptic_pulse_count += 2 if state == AlertState.HIGH_ALERT else 1
             self.status.last_updated = utc_now_iso()
 
         if self.status.esp32_base_url and not source.startswith("esp32"):
@@ -116,18 +127,56 @@ class HardwareSyncManager:
             await self._push_to_esp32(endpoint)
 
         await self._emit()
+        if state == AlertState.STANDBY and not self.status.stealth_mode:
+            asyncio.create_task(self._clear_standby_pulse())
         return self.status
+
+    async def _clear_standby_pulse(self) -> None:
+        await asyncio.sleep(0.8)
+        async with self._lock:
+            if self.status.state == AlertState.STANDBY:
+                self.status.haptic_active = False
+                self.status.vibrating = False
+                self.status.last_updated = utc_now_iso()
+        await self._emit()
 
     async def set_stealth(self, enabled: bool, source: str = "gateway") -> HardwareStatus:
         async with self._lock:
             self._apply_device_outputs_locked(self.status.state, enabled)
             self.status.last_transition_source = source
+            if not enabled and self.status.state == AlertState.STANDBY:
+                self.status.haptic_pulse_count += 1
             self.status.last_updated = utc_now_iso()
 
         if self.status.esp32_base_url and not source.startswith("esp32"):
             await self._push_to_esp32(f"/stealth?enabled={'true' if enabled else 'false'}")
 
         await self._emit()
+        if not enabled and self.status.state == AlertState.STANDBY:
+            asyncio.create_task(self._clear_standby_pulse())
+        return self.status
+
+    async def pulse_haptic(self) -> HardwareStatus:
+        async with self._lock:
+            if self.status.stealth_mode:
+                # Stealth forbids glow or vibration
+                self.status.haptic_active = False
+                self.status.vibrating = False
+                self.status.last_updated = utc_now_iso()
+                await self._emit()
+                return self.status
+
+            self.status.haptic_active = True
+            self.status.vibrating = True
+            self.status.haptic_pulse_count += 1
+            self.status.last_updated = utc_now_iso()
+
+        if self.status.esp32_base_url:
+            await self._push_to_esp32("/buzz")
+
+        await self._emit()
+        if self.status.state == AlertState.STANDBY:
+            asyncio.create_task(self._clear_standby_pulse())
         return self.status
 
     async def update_sensors(

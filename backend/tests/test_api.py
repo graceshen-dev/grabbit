@@ -34,7 +34,34 @@ def _isolate_vault(tmp_path: Path, monkeypatch):
     hardware_manager.status.led_color = "GREEN"
     hardware_manager.status.mic_on = True
     hardware_manager.status.camera_on = False
+    hardware_manager.status.vibrating = False
+    hardware_manager.status.haptic_active = False
     bridge._active_incident_id = None
+
+
+def test_only_edge_impulse_screams_use_high_alert_path(tmp_path: Path, monkeypatch):
+    _isolate_vault(tmp_path, monkeypatch)
+
+    with TestClient(app) as client:
+        for label in ("ambient talking", "glass breaking", "gunshots", "unknown"):
+            ignored = client.post("/api/hardware/trigger", json={"reason": label, "source": "edge_impulse"})
+            assert ignored.status_code == 422
+        assert client.get("/api/state").json()["hardware"]["state"] == "STANDBY"
+
+        payload = {"reason": "screams", "source": "edge_impulse", "confidence": 0.85}
+        response = client.post("/api/hardware/trigger", json=payload)
+        assert response.status_code == 200
+        alert = response.json()
+        assert alert["hardware"]["state"] == "HIGH_ALERT"
+        assert alert["hardware"]["camera_on"] is True
+        assert alert["hardware"]["mic_on"] is True
+        assert alert["incident"]["matched_cue"] == "screams"
+        assert alert["incident"]["confidence"] == 0.85
+        assert alert["incident"]["trigger_source"] == "edge_impulse"
+        assert not alert["incident"]["transcript_cues"]
+        duplicate = client.post("/api/hardware/trigger", json=payload)
+        assert duplicate.json()["incident"]["id"] == alert["incident"]["id"]
+        assert client.post("/api/hardware/standby").status_code == 200
 
 
 def test_esp32_modes_stealth_standby_and_high_alert(tmp_path: Path, monkeypatch):
@@ -48,21 +75,28 @@ def test_esp32_modes_stealth_standby_and_high_alert(tmp_path: Path, monkeypatch)
         assert state["hardware"]["mic_on"] is True
         assert state["hardware"]["camera_on"] is False
 
-        # 2. ESP32 sends stealth -> no glow
+        # 2. ESP32 sends stealth -> no glow, no vibration (buzz is also muted)
         st = client.post("/api/hardware/esp32-event", json={"mode": "stealth"}).json()
         assert st["stealth_mode"] is True
         assert st["led_color"] == "OFF"
+        assert st["vibrating"] is False
+        assert st["haptic_active"] is False
 
-        # 3. ESP32 sends high-alert while stealth -> camera & mic ON, still no glow
+        buzz_in_stealth = client.post("/api/hardware/buzz").json()
+        assert buzz_in_stealth["vibrating"] is False
+
+        # 3. ESP32 sends high-alert while stealth -> camera & mic ON, still no glow/vibration
         ha_stealth = client.post("/api/hardware/esp32-event", json={"mode": "high-alert"}).json()
         assert ha_stealth["state"] == "HIGH_ALERT"
         assert ha_stealth["camera_on"] is True
         assert ha_stealth["mic_on"] is True
         assert ha_stealth["led_color"] == "OFF"
+        assert ha_stealth["vibrating"] is False
 
-        # 4. Disable stealth while in high-alert -> red glow
+        # 4. Disable stealth while in high-alert -> red glow + vibrating
         ha_loud = client.post("/api/hardware/stealth", json={"enabled": False}).json()
         assert ha_loud["led_color"] == "RED"
+        assert ha_loud["vibrating"] is True
 
         # Verify messages were dispatched on high-alert
         incidents = client.get("/api/incidents").json()
@@ -103,6 +137,7 @@ def test_standby_near_miss_calibration_and_voice_trigger(tmp_path: Path, monkeyp
         assert tdata["hardware"]["state"] == "HIGH_ALERT"
         assert tdata["hardware"]["led_color"] == "RED"
         assert tdata["hardware"]["camera_on"] is True
+        assert tdata["hardware"]["vibrating"] is True
         incident = tdata["incident"]
         assert incident is not None
         assert len(incident["dispatched_messages"]) >= 1
@@ -149,46 +184,3 @@ def test_resources_from_hits_extracts_real_phone_and_kind():
     assert res[0].kind == "support_centre"
     assert res[0].phone == "519-741-8633"
     assert res[0].name == "Sexual Assault Support Centre"
-
-
-def test_ble_packet_parsing_and_mapping():
-    from app.ble_bridge import desired_clip_mode, packet_to_event, parse_packet
-
-    # [mode, stealth, source, seq] per hardware/main/ble.h
-    alert = parse_packet(bytes([2, 0, 2, 7]))
-    assert alert["mode_name"] == "high_alert" and alert["source_name"] == "panic_button" and alert["seq"] == 7
-    assert packet_to_event(alert) == {"mode": "high-alert", "source": "esp32_ble_panic"}
-
-    # holding panic 3s during an alert while in stealth -> back to STEALTH (mode 0, stealth 1)
-    cancel = parse_packet(bytes([0, 1, 2, 8]))
-    assert packet_to_event(cancel) == {"state": "STANDBY", "stealth": True, "source": "esp32_ble_panic"}
-
-    # short press on mode button -> standby, stealth off
-    assert packet_to_event(parse_packet(bytes([1, 0, 1, 9]))) == {"state": "STANDBY", "stealth": False, "source": "esp32_ble"}
-
-    assert parse_packet(bytes([5, 0, 0, 0])) is None
-    assert parse_packet(bytes([1, 0])) is None
-
-    assert desired_clip_mode({"state": "HIGH_ALERT", "stealth_mode": True}) == 2
-    assert desired_clip_mode({"state": "STANDBY", "stealth_mode": True}) == 0
-    assert desired_clip_mode({"state": "STANDBY", "stealth_mode": False}) == 1
-
-
-def test_esp32_ble_panic_event_creates_incident(tmp_path, monkeypatch):
-    _isolate_vault(tmp_path, monkeypatch)
-    client = TestClient(app)
-    res = client.post("/api/hardware/esp32-event", json={"mode": "high-alert", "source": "esp32_ble_panic"})
-    assert res.status_code == 200 and res.json()["state"] == "HIGH_ALERT"
-    incs = client.get("/api/incidents").json()
-    assert incs[0]["trigger_source"] == "esp32_ble_panic"
-    assert incs[0]["trigger_reason"] == "Panic button held on the clip"
-    res = client.post("/api/hardware/esp32-event", json={"state": "STANDBY", "stealth": True, "source": "esp32_ble_panic"})
-    assert res.json()["state"] == "STANDBY" and res.json()["stealth_mode"] is True
-
-
-def test_buzzer_is_gone(tmp_path, monkeypatch):
-    _isolate_vault(tmp_path, monkeypatch)
-    client = TestClient(app)
-    assert client.post("/api/hardware/buzz").status_code in (404, 405)
-    hw = client.get("/api/hardware/status").json()
-    assert not {"vibrating", "haptic_active", "haptic_pulse_count"} & hw.keys()

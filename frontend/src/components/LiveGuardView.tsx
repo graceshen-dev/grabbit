@@ -13,15 +13,16 @@ import {
   Mic,
   MicOff,
   Minimize2,
+  Phone,
   RefreshCw,
-  RotateCw,
   Send,
   ShieldCheck,
+  Vibrate,
 } from "lucide-react";
 import { api } from "../api";
+import { listenForAlertSounds } from "../edgeImpulse";
 import { LocationMap } from "./LocationMap";
 import { ResourceList } from "./ResourceList";
-import { RotatedVideo } from "./RotatedVideo";
 import type {
   GpsPoint,
   HardwareStatus,
@@ -50,6 +51,7 @@ interface Props {
   onRefresh: () => Promise<void>;
   onOpenVault: (incidentId?: string) => void;
   onNavigate: (section: GuardSection) => void;
+  onOpenContacts: () => void;
   onRequestLocation: () => void;
   onCaptureChange?: (state: { mic: boolean; camera: boolean }) => void;
 }
@@ -138,6 +140,7 @@ export const LiveGuardView: React.FC<Props> = ({
   onRefresh,
   onOpenVault,
   onNavigate,
+  onOpenContacts,
   onRequestLocation,
   onCaptureChange,
 }) => {
@@ -184,6 +187,7 @@ export const LiveGuardView: React.FC<Props> = ({
   const rafRef = useRef<number | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const armedRef = useRef(false);
+  const [standbyMic, setStandbyMic] = useState<MediaStream | null>(null);
   const latestTranscriptRef = useRef("");
   const instantFiredRef = useRef(false);
   const lastTriggerCheckMsRef = useRef(0);
@@ -485,6 +489,7 @@ export const LiveGuardView: React.FC<Props> = ({
     stopCameraAndRecorder();
     micStreamRef.current?.getTracks().forEach((t) => t.stop());
     micStreamRef.current = null;
+    setStandbyMic(null);
     setDeviceStatus("");
   }, [stopCameraAndRecorder, stopMicMeter, stopSpeechTranscription]);
 
@@ -499,6 +504,7 @@ export const LiveGuardView: React.FC<Props> = ({
         standbyLoopRef.current = null;
       }
       micStreamRef.current?.getTracks().forEach((t) => t.stop());
+      setStandbyMic(null);
 
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: micDeviceId ? { deviceId: { exact: micDeviceId } } : true,
@@ -506,6 +512,7 @@ export const LiveGuardView: React.FC<Props> = ({
       });
       micStreamRef.current = stream;
       startMicMeter(stream);
+      setStandbyMic(stream);
 
       const micLabel = stream.getAudioTracks()[0]?.label || "Influencer USB-C Mic";
       await api.updateSensors({ mic_connected: true, mic_source: micLabel });
@@ -598,6 +605,25 @@ export const LiveGuardView: React.FC<Props> = ({
   };
 
   const isAlert = hardware.state === "HIGH_ALERT";
+
+  useEffect(() => {
+    if (!armed || !standbyMic || isAlert) return;
+
+    const showSoundError = (error: unknown) => {
+      console.error("Edge Impulse sound detection", error);
+      setDeviceStatus("Sound detection could not start or send an alert.");
+    };
+
+    try {
+      return listenForAlertSounds(standbyMic, async ({ label, confidence }) => {
+        if (!armedRef.current || micStreamRef.current !== standbyMic) return;
+        await api.triggerHighAlert(label, "edge_impulse", confidence);
+        await onRefresh();
+      }, showSoundError);
+    } catch (error) {
+      showSoundError(error);
+    }
+  }, [armed, standbyMic, isAlert, onRefresh]);
 
   // Keep the newest known incident id for the video upload (the incident may
   // arrive a moment after the hardware flips to High Alert).
@@ -731,10 +757,6 @@ export const LiveGuardView: React.FC<Props> = ({
     loadNearby();
   }, [section, gps.lat, gps.lon, loadNearby]);
 
-  const rotation = ((config.camera_rotation ?? 0) % 360 + 360) % 360;
-  const rotateCamera = () =>
-    api.updateConfig({ ...config, camera_rotation: (rotation + 90) % 360 }).then(onRefresh);
-
   const handleManualTrigger = async () => {
     setBusy(true);
     try {
@@ -777,13 +799,16 @@ export const LiveGuardView: React.FC<Props> = ({
         )}
 
       {/* ---------------- HOME ---------------- */}
-      <div className="view" hidden={section !== "home"}>
+      <div className="view home-view" hidden={section !== "home"}>
         <div className="home-hero">
           <span className="home-state">
             <span className={`dot ${hardware.stealth_mode ? "stealth" : ""}`} />
             {hardware.stealth_mode ? "Stealth standby" : armed ? "Listening for your cue" : "Standby"}
           </span>
-          <div className="sos-wrap">
+          <div
+            className="sos-wrap"
+            style={armed ? { "--mic-ring-scale": 1 + 0.18 * Math.sqrt(micLevel / 100) } as React.CSSProperties : undefined}
+          >
             <button className="sos" onClick={handleManualTrigger} disabled={busy || isAlert} aria-label="Start high alert recording">
               Alert
               <small>tap to record</small>
@@ -801,6 +826,11 @@ export const LiveGuardView: React.FC<Props> = ({
             {place?.city ? <span className="home-where__city">, {place.city}</span> : null}
           </span>
           {!locLive && <span className="home-where__note">approx.</span>}
+        </button>
+
+        <button type="button" className="contacts-shortcut" onClick={onOpenContacts}>
+          <span className="contacts-shortcut-icon"><Phone size={16} aria-hidden="true" /></span>
+          Edit trusted contacts
         </button>
 
         <div className="control-list" role="group" aria-label="Protection settings">
@@ -822,7 +852,7 @@ export const LiveGuardView: React.FC<Props> = ({
           <div className="control-row">
             <div className="control-text">
               <span className="control-label" id="ctl-stealth">Stealth</span>
-              <span className="control-hint">Clip's light stays off so it can't be noticed</span>
+              <span className="control-hint">Clip won't light up or vibrate</span>
             </div>
             <button
               className="switch"
@@ -835,6 +865,9 @@ export const LiveGuardView: React.FC<Props> = ({
         </div>
 
         <div className="home-links">
+          <button className="text-link" disabled={hardware.stealth_mode} onClick={() => api.buzzHaptic().then(onRefresh)}>
+            <Vibrate size={14} /> {hardware.vibrating ? "Buzzing…" : "Test buzz"}
+          </button>
           {lastIncident && (
             <button className="text-link" onClick={() => onOpenVault(lastIncident.id)}>
               Last record ·{" "}
@@ -851,7 +884,7 @@ export const LiveGuardView: React.FC<Props> = ({
 
         <section className="card">
           <div className="video-wrap" style={{ marginBottom: 10 }}>
-            <RotatedVideo ref={videoRef} rotation={rotation} aspect={rotation % 180 ? 3 / 4 : 4 / 3} hidden={!cameraStream} autoPlay muted playsInline />
+            <video ref={videoRef} autoPlay muted playsInline className="video-box" style={{ display: cameraStream ? "block" : "none" }} />
             {cameraStream && isAlert && <span className="rec-badge">REC</span>}
             {!cameraStream && (
               <div className="video-placeholder">
@@ -871,11 +904,6 @@ export const LiveGuardView: React.FC<Props> = ({
               <Camera size={17} /> {previewCam ? "Hide camera" : "Test camera"}
             </button>
           </div>
-          {cameraStream && (
-            <button className="btn btn-ghost btn-sm btn-block" style={{ marginTop: 6 }} onClick={rotateCamera}>
-              <RotateCw size={15} /> Rotate picture
-            </button>
-          )}
           {deviceStatus && <p className="hint-text" role="status" style={{ marginTop: 10, color: "var(--berry-deep)" }}>{deviceStatus}</p>}
         </section>
 
@@ -1091,7 +1119,7 @@ export const LiveGuardView: React.FC<Props> = ({
               <p className="overlay-sub">Saving video, audio and your location.</p>
 
               <div className="overlay-video-wrap">
-                <RotatedVideo ref={overlayVideoRef} rotation={rotation} aspect={16 / 10} radius={16} hidden={!cameraStream} autoPlay muted playsInline />
+                <video ref={overlayVideoRef} autoPlay muted playsInline className="overlay-video" style={{ display: cameraStream ? "block" : "none" }} />
                 {!cameraStream && <div className="overlay-video-empty">{deviceStatus || "Starting camera…"}</div>}
               </div>
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from concurrent.futures import ThreadPoolExecutor
+import threading
 
 import base64
 import json
@@ -17,6 +17,7 @@ from .models import (
     LegalPacket,
     LegalResourceLink,
     NearMissLog,
+    LocalResource,
     TranscriptCue,
     TriggerConfig,
     TriggerEvaluation,
@@ -26,7 +27,28 @@ from .models import (
 log = logging.getLogger("grabbit.gemini")
 GEMINI_CALL_TIMEOUT_S = 20   # analysis / legal synthesis
 TRIGGER_CALL_TIMEOUT_S = 8   # live trigger checks must stay snappy
-_GEMINI_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="gemini")
+
+
+def call_with_deadline(fn, timeout: float, *args, **kwargs):
+    """Run fn in a daemon thread and stop waiting after `timeout` seconds.
+    Daemon threads never block process exit/reload if the remote call hangs."""
+    box: dict = {}
+    done = threading.Event()
+
+    def runner():
+        try:
+            box["value"] = fn(*args, **kwargs)
+        except BaseException as exc:  # re-raised in the caller
+            box["error"] = exc
+        finally:
+            done.set()
+
+    threading.Thread(target=runner, daemon=True, name="gemini-call").start()
+    if not done.wait(timeout):
+        raise TimeoutError(f"no reply within {timeout:.0f}s")
+    if "error" in box:
+        raise box["error"]
+    return box["value"]
 
 # Unambiguous non-consent / distress phrases. These ALWAYS trigger High Alert,
 # regardless of sensitivity or activity context.
@@ -118,6 +140,14 @@ class _TranscriptOutput(BaseModel):
 class _LegalSynthesisOutput(BaseModel):
     recording_consent_rule: str
     evidence_admissibility_summary: str
+    evidence_preservation_rules: list[str] = Field(
+        default_factory=list,
+        description="Jurisdiction-specific rules for preserving evidence (kit time limits, storage without a police report, what to avoid), each one short sentence, only from the sources.",
+    )
+    local_resources: list[LocalResource] = Field(
+        default_factory=list,
+        description="Real nearby crisis lines, treatment centres, support centres, police/victim services or legal aid named in the sources, with phone/address/url copied exactly.",
+    )
     sane_hospital_locations: list[str]
     crisis_hotlines: list[str]
     actionable_next_steps: list[str]
@@ -150,9 +180,7 @@ class GeminiSafetyService:
             try:
                 # The interactions endpoint can hang on overloaded models and ignores
                 # the client's HTTP timeout, so enforce our own deadline.
-                return _GEMINI_POOL.submit(client.interactions.create, model=m, **kwargs).result(
-                    timeout=timeout or GEMINI_CALL_TIMEOUT_S
-                )
+                return call_with_deadline(client.interactions.create, timeout or GEMINI_CALL_TIMEOUT_S, model=m, **kwargs)
             except Exception as exc:  # 503 high demand, timeout, unknown model...
                 last = exc
                 log.warning("Gemini %s failed (%s); %s", m, str(exc)[:120], "falling back" if m != candidates[-1] else "giving up")
@@ -527,17 +555,26 @@ class GeminiSafetyService:
             return fallback_packet
 
         doc_bundle = "\n\n---\n\n".join(
-            f"TITLE: {d.get('title', '')}\nURL: {d.get('url', '')}\nCONTENT:\n{d.get('content', '')[:3500]}"
-            for d in extracted_docs[:5]
+            f"CATEGORY: {d.get('category', '')}\nTITLE: {d.get('title', '')}\nURL: {d.get('url', '')}\n"
+            f"CONTENT:\n{(d.get('content') or d.get('description') or '')[:3000]}"
+            for d in extracted_docs[:12]
         )
 
         prompt = (
-            f"You are Grabbit's Post-Incident Legal & Evidence Preservation Assistant.\n"
-            f"Location: {jurisdiction} (lat={lat:.4f}, lon={lon:.4f}).\n"
-            "Synthesize the extracted web pages below into a calm, clear, legally grounded Actionable Next-Steps & "
-            "Chain-of-Custody Packet for a survivor. Do NOT invent phone numbers or hospital names that are not "
-            "supported by the extracted text or established public emergency numbers (e.g., 911). Be concise and practical.\n\n"
-            f"EXTRACTED WEB DOCUMENTS:\n{doc_bundle}"
+            "You are Grabbit's post-incident legal & evidence-preservation assistant, writing for a survivor of sexual "
+            "assault or harassment. Tone: calm, plain, kind. Short sentences.\n"
+            f"Location: {jurisdiction} (lat={lat:.4f}, lon={lon:.4f}).\n\n"
+            "From ONLY the web pages below (found with Nimble WebRouter), produce:\n"
+            "- recording_consent_rule: the recording-consent law that applies here, one or two sentences.\n"
+            "- evidence_admissibility_summary: how digital recordings are treated as evidence here.\n"
+            "- evidence_preservation_rules: 4-6 jurisdiction-specific rules (forensic kit time window, whether evidence "
+            "can be stored without reporting and for how long, what to avoid before an exam).\n"
+            "- local_resources: nearby real services. Copy names, phone numbers, addresses and URLs EXACTLY as written in "
+            "the pages. Prefer services in or near the location. Omit anything not in the pages.\n"
+            "- sane_hospital_locations, crisis_hotlines, actionable_next_steps, chain_of_custody_notes.\n\n"
+            "NEVER invent phone numbers, addresses, organisations or legal rules. If the pages don't say, leave it out "
+            "(public emergency numbers like 911 are fine).\n\n"
+            f"WEB PAGES:\n{doc_bundle}"
         )
 
         try:
@@ -562,11 +599,13 @@ class GeminiSafetyService:
                 crisis_hotlines=synthesized.crisis_hotlines,
                 actionable_next_steps=synthesized.actionable_next_steps,
                 chain_of_custody_notes=synthesized.chain_of_custody_notes,
+                evidence_preservation_rules=synthesized.evidence_preservation_rules,
+                local_resources=synthesized.local_resources,
                 extracted_sources=[
                     LegalResourceLink(
                         title=d.get("title") or d.get("url", "Source"),
                         url=d.get("url", ""),
-                        snippet=d.get("content", "")[:220],
+                        snippet=(d.get("description") or d.get("content", ""))[:220],
                         category=d.get("category", "evidence_guide"),
                     )
                     for d in extracted_docs

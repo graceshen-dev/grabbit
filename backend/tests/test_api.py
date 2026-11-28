@@ -18,11 +18,17 @@ def _isolate_vault(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(vault, "incidents_path", tmp_path / "incidents.json")
     monkeypatch.setattr(vault, "nearmiss_path", tmp_path / "near_misses.json")
     monkeypatch.setattr(vault, "config_path", tmp_path / "trigger_config.json")
+    # Keep tests offline: no WebRouter search or geocoding calls.
     monkeypatch.setattr(
         webrouter_legal,
-        "_query_webrouter_sync",
-        lambda jurisdiction: ("baseline_cache", []),
+        "research_jurisdiction",
+        lambda ctx: {"providers": ["baseline_cache"], "queries": [], "hits": []},
     )
+
+    async def _no_geocode(lat, lon):
+        return None
+
+    monkeypatch.setattr(webrouter_legal, "reverse_geocode", _no_geocode)
     hardware_manager.status.state = AlertState.STANDBY
     hardware_manager.status.stealth_mode = False
     hardware_manager.status.led_color = "GREEN"
@@ -135,3 +141,21 @@ def test_multipart_audio_upload(tmp_path: Path, monkeypatch):
         assert payload["evaluation"]["triggered"] is True
         assert payload["hardware"]["state"] == "HIGH_ALERT"
         client.post("/api/hardware/standby")
+
+
+def test_resources_from_hits_extracts_real_phone_and_kind():
+    hits = [
+        {
+            "title": "Sexual Assault Support Centre - Waterloo Region",
+            "url": "https://example.org/sasc",
+            "description": "24/7 support line 519-741-8633",
+            "content": "",
+            "category": "local_support",
+        },
+        {"title": "Recording law", "url": "https://example.org/law", "description": "", "content": "", "category": "recording_law"},
+    ]
+    res = webrouter_legal.resources_from_hits(hits)
+    assert len(res) == 1
+    assert res[0].kind == "support_centre"
+    assert res[0].phone == "519-741-8633"
+    assert res[0].name == "Sexual Assault Support Centre"

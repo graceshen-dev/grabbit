@@ -136,19 +136,15 @@ async def gemini_check():
     client = _genai.Client(api_key=settings.gemini_api_key.strip(), http_options=_types.HttpOptions(timeout=25_000))
 
     def ping(model: str) -> dict:
-        from concurrent.futures import ThreadPoolExecutor as _TPE, TimeoutError as _TE
+        from .gemini_service import call_with_deadline
 
-        pool = _TPE(max_workers=1)
         try:
-            fut = pool.submit(client.interactions.create, model=model, input="Reply with the single word OK.")
-            res = fut.result(timeout=20)
+            res = call_with_deadline(client.interactions.create, 20, model=model, input="Reply with the single word OK.")
             return {"model": model, "ok": True, "reply": (res.output_text or "").strip()[:40]}
-        except _TE:
+        except TimeoutError:
             return {"model": model, "ok": False, "error": "No reply within 20s (model overloaded or slow). The app falls back to the fast model."}
         except Exception as exc:  # surface the real reason (bad key, unknown model, quota...)
             return {"model": model, "ok": False, "error": str(exc)[:300]}
-        finally:
-            pool.shutdown(wait=False, cancel_futures=True)
 
     def available() -> list[str]:
         try:
@@ -413,6 +409,24 @@ async def verify_incident_integrity(incident_id: str):
     if not res:
         raise HTTPException(status_code=404, detail="Incident not found")
     return res
+
+
+_nearby_cache: dict[tuple[float, float], tuple[float, object]] = {}
+
+
+@app.get("/api/legal/nearby")
+async def legal_nearby(refresh: bool = False):
+    """Jurisdiction rules + nearby support for where the device is now (cached ~1 km / 30 min)."""
+    import time as _time
+
+    gps = bridge.current_gps
+    key = (round(gps.lat, 2), round(gps.lon, 2))
+    hit = _nearby_cache.get(key)
+    if hit and not refresh and _time.time() - hit[0] < 1800:
+        return hit[1]
+    packet = await generate_legal_packet(gps.lat, gps.lon, gps.jurisdiction)
+    _nearby_cache[key] = (_time.time(), packet)
+    return packet
 
 
 @app.post("/api/incidents/{incident_id}/legal-packet")

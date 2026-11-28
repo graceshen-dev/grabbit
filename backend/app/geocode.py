@@ -41,6 +41,7 @@ async def reverse_geocode(lat: float, lon: float) -> Optional[dict[str, str]]:
         "city": city,
         "region": region,
         "country": country,
+        "country_code": (addr.get("country_code") or "").upper(),
         "jurisdiction": ", ".join(p for p in [city, region, country] if p),
         "display": data.get("display_name", ""),
     }

@@ -125,7 +125,26 @@ class LegalResourceLink(BaseModel):
     title: str
     url: str
     snippet: str = ""
-    category: Literal["recording_law", "sane_hospital", "crisis_hotline", "evidence_guide"] = "evidence_guide"
+    category: Literal[
+        "recording_law",
+        "sane_hospital",
+        "crisis_hotline",
+        "evidence_guide",
+        "evidence_preservation",
+        "local_support",
+        "reporting",
+    ] = "evidence_guide"
+
+
+class LocalResource(BaseModel):
+    """A real, nearby place or line found via WebRouter (never invented)."""
+
+    name: str
+    kind: Literal["crisis_line", "treatment_centre", "support_centre", "police", "legal_aid", "other"] = "other"
+    phone: str = ""
+    address: str = ""
+    url: str = ""
+    note: str = ""
 
 
 class LegalPacket(BaseModel):
@@ -141,6 +160,10 @@ class LegalPacket(BaseModel):
     chain_of_custody_notes: str = ""
     extracted_sources: list[LegalResourceLink] = Field(default_factory=list)
     synthesis_mode: Literal["live_gemini", "offline_heuristic"] = "offline_heuristic"
+    # Jurisdiction-specific evidence preservation rules + nearby resources (WebRouter)
+    evidence_preservation_rules: list[str] = Field(default_factory=list)
+    local_resources: list[LocalResource] = Field(default_factory=list)
+    webrouter_queries: list[str] = Field(default_factory=list)
 
 
 class IncidentRecord(BaseModel):

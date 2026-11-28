@@ -1,6 +1,7 @@
+
 <div align="center">
 
-<img src="https://giphy.com" alt="Judy Hopps with Carrot Pen" width="220" />
+<img src="./assets/judy-hopps.png" alt="Judy Hopps with Carrot Pen" width="220" />
 
 # GRABBIT
 

@@ -18,7 +18,7 @@ static unsigned long tapTimes[TAP_COUNT];
 static uint8_t tapIdx = 0, tapN = 0;
 
 static void updateButton(BtnState &b, bool &pressed, bool &released) {
-  bool raw = (digitalRead(b.pin) == LOW);   // pull-up: LOW = pressed
+  bool raw = (digitalRead(b.pin) == LOW);
   unsigned long now = millis();
   pressed = released = false;
 

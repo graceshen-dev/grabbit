@@ -13,13 +13,16 @@ export interface HardwareStatus {
   stealth_mode: boolean;
   led_color: "GREEN" | "RED" | "OFF";
   haptic_active: boolean;
+  vibrating: boolean;
   haptic_pulse_count: number;
   esp32_connected: boolean;
   esp32_mode: "PHYSICAL" | "DIGITAL_TWIN";
   esp32_base_url: string;
   mic_connected: boolean;
+  mic_on: boolean;
   mic_source: string;
   webcam_connected: boolean;
+  camera_on: boolean;
   webcam_source: string;
   last_transition_source: string;
   last_updated: string;
@@ -28,6 +31,8 @@ export interface HardwareStatus {
 export interface TriggerConfig {
   custom_phrases: string[];
   excluded_phrases: string[];
+  emergency_contacts: string[];
+  alert_webhook_url: string;
   sensitivity: number;
   activity_context: string;
   auto_fetch_legal_packet: boolean;
@@ -84,6 +89,14 @@ export interface TranscriptCue {
   cue_category: string;
 }
 
+export interface DispatchedMessage {
+  recipient: string;
+  channel: string;
+  body: string;
+  sent_at: string;
+  delivered: boolean;
+}
+
 export interface LegalResourceLink {
   title: string;
   url: string;
@@ -123,6 +136,7 @@ export interface IncidentRecord {
   manifest_sha256: string | null;
   transcript_summary: string;
   transcript_cues: TranscriptCue[];
+  dispatched_messages: DispatchedMessage[];
   legal_packet: LegalPacket | null;
   supabase_synced: boolean;
 }

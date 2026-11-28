@@ -1,0 +1,5 @@
+# Optional local OS hardware capture dependencies (wireless influencer mic receiver + Logitech USB webcam)
+# Note: The Grabbit web companion app also captures mic & webcam directly in-browser via WebAudio/MediaRecorder!
+sounddevice>=0.5.0
+numpy>=2.0.0
+opencv-python>=4.10.0

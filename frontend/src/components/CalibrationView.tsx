@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Check, Plus, Sliders, Sparkles } from "lucide-react";
+import { Check, MessageSquare, Plus, Sliders, Sparkles } from "lucide-react";
 import { api } from "../api";
 import type { CalibrationReport, NearMissLog, TriggerConfig } from "../types";
 
@@ -21,6 +21,7 @@ const CONTEXT_OPTIONS = [
 export const CalibrationView: React.FC<Props> = ({ config, nearMisses, onRefresh }) => {
   const [newPhrase, setNewPhrase] = useState("");
   const [newExclusion, setNewExclusion] = useState("");
+  const [newContact, setNewContact] = useState("");
   const [report, setReport] = useState<CalibrationReport | null>(null);
   const [running, setRunning] = useState(false);
 
@@ -41,6 +42,16 @@ export const CalibrationView: React.FC<Props> = ({ config, nearMisses, onRefresh
     if (!clean || config.excluded_phrases.includes(clean)) return;
     setNewExclusion("");
     await saveConfig({ ...config, excluded_phrases: [...config.excluded_phrases, clean] });
+  };
+
+  const addContact = async () => {
+    const clean = newContact.trim();
+    if (!clean || config.emergency_contacts.includes(clean)) return;
+    setNewContact("");
+    await saveConfig({
+      ...config,
+      emergency_contacts: [...config.emergency_contacts, clean],
+    });
   };
 
   const runCalibration = async () => {
@@ -70,8 +81,8 @@ export const CalibrationView: React.FC<Props> = ({ config, nearMisses, onRefresh
           <Sliders size={18} /> Safe-Words & Sensitivity
         </h2>
 
-        <label style={{ display: "block", fontSize: "0.85rem", fontWeight: 800, marginBottom: 6 }}>
-          Current Activity
+        <label style={{ display: "block", fontSize: "0.84rem", fontWeight: 800, marginBottom: 6 }}>
+          Activity Context
         </label>
         <select
           className="select"
@@ -86,7 +97,7 @@ export const CalibrationView: React.FC<Props> = ({ config, nearMisses, onRefresh
           ))}
         </select>
 
-        <label style={{ display: "block", fontSize: "0.85rem", fontWeight: 800, marginBottom: 6 }}>
+        <label style={{ display: "block", fontSize: "0.84rem", fontWeight: 800, marginBottom: 6 }}>
           Sensitivity: {Math.round(config.sensitivity * 100)}%
         </label>
         <input
@@ -96,10 +107,10 @@ export const CalibrationView: React.FC<Props> = ({ config, nearMisses, onRefresh
           step={0.01}
           value={config.sensitivity}
           onChange={(e) => saveConfig({ ...config, sensitivity: parseFloat(e.target.value) })}
-          style={{ width: "100%", accentColor: "#8b66ff", marginBottom: 16 }}
+          style={{ width: "100%", accentColor: "#7d55ff", marginBottom: 16 }}
         />
 
-        <label style={{ display: "block", fontSize: "0.85rem", fontWeight: 800, marginBottom: 6 }}>
+        <label style={{ display: "block", fontSize: "0.84rem", fontWeight: 800, marginBottom: 6 }}>
           Custom Safe-Words
         </label>
         <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
@@ -132,7 +143,7 @@ export const CalibrationView: React.FC<Props> = ({ config, nearMisses, onRefresh
           ))}
         </div>
 
-        <label style={{ display: "block", fontSize: "0.85rem", fontWeight: 800, marginBottom: 6 }}>
+        <label style={{ display: "block", fontSize: "0.84rem", fontWeight: 800, marginBottom: 6 }}>
           Ignore Phrases
         </label>
         <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
@@ -166,12 +177,47 @@ export const CalibrationView: React.FC<Props> = ({ config, nearMisses, onRefresh
         </div>
       </section>
 
+      <section className="card">
+        <h2 className="section-title">
+          <MessageSquare size={18} /> High-Alert Contacts
+        </h2>
+        <p className="hint-text">Messaged immediately when High Alert triggers.</p>
+
+        <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+          <input
+            className="input"
+            placeholder="Name or phone..."
+            value={newContact}
+            onChange={(e) => setNewContact(e.target.value)}
+          />
+          <button className="btn btn-yellow btn-sm" onClick={addContact}>
+            <Plus size={16} /> Add
+          </button>
+        </div>
+        <div className="chip-wrap">
+          {config.emergency_contacts.map((c) => (
+            <span className="chip chip-yellow" key={c}>
+              {c}
+              <button
+                type="button"
+                onClick={() =>
+                  saveConfig({
+                    ...config,
+                    emergency_contacts: config.emergency_contacts.filter((item) => item !== c),
+                  })
+                }
+              >
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      </section>
+
       <section className="card card-yellow">
         <h2 className="section-title">
           <Sparkles size={18} /> Near-Miss Calibration
         </h2>
-        <p className="hint-text">Label accidental triggers and tune sensitivity.</p>
-
         <button className="btn btn-purple" onClick={runCalibration} disabled={running}>
           {running ? "Analyzing..." : "Run Gemini Calibration"}
         </button>
@@ -188,7 +234,7 @@ export const CalibrationView: React.FC<Props> = ({ config, nearMisses, onRefresh
           </div>
         )}
 
-        <div className="stack" style={{ marginTop: 14 }}>
+        <div className="stack" style={{ marginTop: 12 }}>
           {nearMisses.length === 0 ? (
             <div className="cue-card">No near-misses logged yet.</div>
           ) : (
@@ -197,7 +243,7 @@ export const CalibrationView: React.FC<Props> = ({ config, nearMisses, onRefresh
               .reverse()
               .map((nm) => (
                 <div className="cue-card" key={nm.id}>
-                  <div style={{ fontWeight: 700, fontSize: "0.88rem" }}>"{nm.transcript_snippet}"</div>
+                  <div style={{ fontWeight: 700, fontSize: "0.86rem" }}>"{nm.transcript_snippet}"</div>
                   <div
                     style={{
                       display: "flex",

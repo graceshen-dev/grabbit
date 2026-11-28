@@ -454,6 +454,49 @@ select {
   background: var(--accent-yellow);
 }
 
+.mic-meter-box {
+  background: var(--surface-white);
+  padding: 12px 14px;
+}
+
+.mic-bars {
+  height: 44px;
+  display: grid;
+  grid-template-columns: repeat(16, 1fr);
+  gap: 4px;
+  align-items: end;
+}
+
+.mic-bar {
+  width: 100%;
+  min-height: 4px;
+  background: var(--accent-purple);
+  transition: height 60ms linear, background-color 120ms ease;
+}
+
+.mic-bar.hot {
+  background: var(--accent-yellow);
+}
+
+.transcript-box {
+  background: var(--surface-white);
+  padding: 12px 14px;
+  max-height: 128px;
+  overflow-y: auto;
+  font-family: "Inter", "Source Sans 3", sans-serif;
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
+.transcript-line {
+  margin-bottom: 6px;
+}
+
+.transcript-interim {
+  color: var(--ink-soft);
+  font-style: italic;
+}
+
 .bottom-nav {
   background: var(--surface-white);
   padding: 8px 12px 6px;

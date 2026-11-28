@@ -52,6 +52,12 @@ export const api = {
       body: JSON.stringify({ enabled }),
     }),
 
+  sendEsp32Mode: (mode: "stealth" | "standby" | "high-alert", stealth?: boolean) =>
+    jsonReq<HardwareStatus>("/api/hardware/esp32-event", {
+      method: "POST",
+      body: JSON.stringify({ mode, stealth, source: "esp32_sync" }),
+    }),
+
   buzzHaptic: () =>
     jsonReq<HardwareStatus>("/api/hardware/buzz", {
       method: "POST",

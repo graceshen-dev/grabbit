@@ -4,6 +4,7 @@ import {
   ExternalLink,
   Hospital,
   Lock,
+  MessageSquare,
   PhoneCall,
   RefreshCw,
   Scale,
@@ -42,7 +43,7 @@ export const EvidenceVaultView: React.FC<Props> = ({
           Evidence Vault Empty
         </h2>
         <p className="hint-text" style={{ marginBottom: 0 }}>
-          Trigger High Alert in the Guard tab to seal audio, video, GPS, and legal steps here.
+          Trigger High Alert in Guard to seal camera, mic, GPS, messages, and legal steps here.
         </p>
       </section>
     );
@@ -50,7 +51,6 @@ export const EvidenceVaultView: React.FC<Props> = ({
 
   return (
     <>
-      {/* Incident Picker */}
       <section className="card card-purple">
         <h2 className="section-title">Recorded Incidents ({incidents.length})</h2>
         <div className="chip-wrap" style={{ marginTop: 10 }}>
@@ -77,13 +77,12 @@ export const EvidenceVaultView: React.FC<Props> = ({
 
       {selected && (
         <>
-          {/* Media + SHA-256 Verification */}
           <section className="card">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
               <span className="chip chip-yellow">
                 <ShieldCheck size={14} /> {selected.status}
               </span>
-              <span style={{ fontSize: "0.8rem", fontWeight: 700, color: "var(--ink-soft)" }}>
+              <span style={{ fontSize: "0.78rem", fontWeight: 700, color: "var(--ink-soft)" }}>
                 {selected.gps_trail[0]?.jurisdiction}
               </span>
             </div>
@@ -108,7 +107,7 @@ export const EvidenceVaultView: React.FC<Props> = ({
                 <div
                   className="cue-card"
                   style={{
-                    background: verification.verified ? "#dcfce7" : "#ffdce3",
+                    background: verification.verified ? "#dcfce7" : "#ffd6df",
                     fontWeight: 800,
                     fontSize: "0.85rem",
                   }}
@@ -132,7 +131,27 @@ export const EvidenceVaultView: React.FC<Props> = ({
             </div>
           </section>
 
-          {/* Legal Packet */}
+          {selected.dispatched_messages.length > 0 && (
+            <section className="card card-purple">
+              <h2 className="section-title">
+                <MessageSquare size={18} /> Sent Alert Messages
+              </h2>
+              <div className="stack" style={{ marginTop: 8 }}>
+                {selected.dispatched_messages.map((msg, idx) => (
+                  <div key={idx} className="cue-card">
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.8rem", fontWeight: 800 }}>
+                      <span>{msg.recipient}</span>
+                      <span>{msg.delivered ? "SENT" : "FAILED"}</span>
+                    </div>
+                    <div style={{ fontSize: "0.8rem", color: "var(--ink-soft)", marginTop: 4 }}>
+                      {msg.body}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
           {selected.legal_packet && (
             <section className="card card-yellow">
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>

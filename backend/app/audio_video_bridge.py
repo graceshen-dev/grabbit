@@ -9,6 +9,7 @@ import struct
 import time
 import uuid
 import wave
+from datetime import datetime, timezone
 from typing import Optional
 import httpx
 
@@ -22,6 +23,7 @@ from .models import (
     IncidentRecord,
     NearMissLog,
     StandbyBufferStatus,
+    TranscriptCue,
     TriggerEvaluation,
     utc_now_iso,
 )
@@ -66,6 +68,7 @@ class AudioVideoBridge:
             jurisdiction=settings.default_jurisdiction,
         )
         self._active_incident_id: Optional[str] = None
+        self.current_place: Optional[dict] = None
         self._local_capture_task: Optional[asyncio.Task] = None
 
     @property
@@ -122,9 +125,11 @@ class AudioVideoBridge:
             # Already in High Alert: append/refresh active incident audio
             inc = vault.get_incident(self._active_incident_id)
             if inc:
-                fname, digest = vault.save_media_file(inc.id, "incident_audio.wav" if "wav" in mime_type else "incident_audio.webm", audio_bytes)
-                inc.audio_file = fname
-                inc.audio_sha256 = digest
+                chunks = list(inc.extra.get("audio_chunks", []))
+                ext = "wav" if "wav" in mime_type else "webm"
+                fname, digest = vault.save_media_file(inc.id, f"audio_chunk_{len(chunks):03d}.{ext}", audio_bytes)
+                chunks.append({"file": fname, "sha256": digest, "captured_at": utc_now_iso()})
+                inc.extra = {**inc.extra, "audio_chunks": chunks}
                 vault.save_incident(inc)
             eval_res = TriggerEvaluation(
                 triggered=True,
@@ -165,27 +170,54 @@ class AudioVideoBridge:
                     matched_cue=evaluation.matched_cue or "ambiguous",
                     confidence=evaluation.confidence,
                     activity_context=config.activity_context,
-                    user_label="false_alarm",
+                    user_label="unreviewed",
                     notes=evaluation.rationale,
                 )
             )
         return evaluation, None
 
+    @staticmethod
+    def _cue_for(inc: IncidentRecord, text: str, evaluation: TriggerEvaluation) -> TranscriptCue:
+        try:
+            started = datetime.fromisoformat(inc.created_at)
+            secs = max(0, int((datetime.now(timezone.utc) - started).total_seconds()))
+        except Exception:
+            secs = 0
+        return TranscriptCue(
+            timestamp_offset=f"{secs // 60:02d}:{secs % 60:02d}",
+            speaker="Wearer",
+            text=text,
+            is_non_consent_cue=evaluation.triggered,
+            cue_category="trigger_cue" if evaluation.triggered else "speech",
+        )
+
     async def evaluate_simulated_utterance(self, utterance: str) -> tuple[TriggerEvaluation, Optional[IncidentRecord]]:
         config = vault.load_config()
-        demo_wav = synthesize_demo_wav(seconds=1.8, freq_hz=520.0)
-        self._standby_chunks.append(
-            BufferedAudioChunk(
-                captured_at=utc_now_iso(),
-                data=demo_wav,
-                mime_type="audio/wav",
-                transcript_hint=utterance,
+        if self._standby_chunks:
+            # Real mic audio is buffered: tag the newest chunk with what was said.
+            self._standby_chunks[-1].transcript_hint = utterance
+        else:
+            self._standby_chunks.append(
+                BufferedAudioChunk(
+                    captured_at=utc_now_iso(),
+                    data=synthesize_demo_wav(seconds=1.8, freq_hz=520.0),
+                    mime_type="audio/wav",
+                    transcript_hint=utterance,
+                )
             )
-        )
         self._last_checked_at = utc_now_iso()
 
         evaluation = await asyncio.to_thread(gemini_service.evaluate_text_cue, utterance, config)
         self._last_eval = evaluation
+
+        # Already recording: seal this speech into the active incident's transcript
+        # (flagging trigger phrases) instead of opening a duplicate incident.
+        if hardware_manager.status.state == AlertState.HIGH_ALERT and self._active_incident_id:
+            inc = vault.get_incident(self._active_incident_id)
+            if inc and utterance.strip():
+                inc.transcript_cues.append(self._cue_for(inc, utterance.strip(), evaluation))
+                vault.save_incident(inc)
+            return evaluation, inc
 
         if evaluation.triggered:
             incident = await self.activate_high_alert(
@@ -204,7 +236,7 @@ class AudioVideoBridge:
                     matched_cue=evaluation.matched_cue or utterance,
                     confidence=evaluation.confidence,
                     activity_context=config.activity_context,
-                    user_label="false_alarm",
+                    user_label="unreviewed",
                     notes=evaluation.rationale,
                 )
             )
@@ -239,21 +271,24 @@ class AudioVideoBridge:
         ext = "webm" if "webm" in flushed_mime else "wav"
         audio_fname, audio_hash = vault.save_media_file(inc_id, f"clip_audio.{ext}", flushed_audio)
 
-        summary, cues = await asyncio.to_thread(
-            gemini_service.analyze_incident_audio,
-            flushed_audio,
-            flushed_mime,
-            trigger_reason,
-            flushed_hint or matched_cue,
+        # Seal the incident immediately so the companion app can attach camera
+        # video right away; slower Gemini + WebRouter enrichment runs after.
+        trigger_text = (flushed_hint or matched_cue or "").strip()
+        summary = f"Incident captured via {trigger_reason}."
+        cues = (
+            [
+                TranscriptCue(
+                    timestamp_offset="00:00",
+                    speaker="Wearer",
+                    text=trigger_text,
+                    is_non_consent_cue=True,
+                    cue_category="trigger_cue",
+                )
+            ]
+            if trigger_text and trigger_text not in {"MANUAL_TRIGGER", "ESP32_HIGH_ALERT"}
+            else []
         )
-
         legal_packet = None
-        if config.auto_fetch_legal_packet:
-            legal_packet = await generate_legal_packet(
-                self._current_gps.lat,
-                self._current_gps.lon,
-                self._current_gps.jurisdiction,
-            )
 
         alert_text = (
             f"GRABBIT HIGH ALERT ({inc_id}): Trigger='{matched_cue or trigger_source}' at "
@@ -301,8 +336,55 @@ class AudioVideoBridge:
             legal_packet=legal_packet,
         )
         vault.save_incident(record)
-        asyncio.create_task(vault.sync_to_supabase(record))
+        asyncio.create_task(
+            self._enrich_incident(inc_id, flushed_audio, flushed_mime, trigger_reason, trigger_text, config.auto_fetch_legal_packet)
+        )
         return record
+
+    async def _enrich_incident(
+        self,
+        inc_id: str,
+        audio: Optional[bytes],
+        mime: str,
+        trigger_reason: str,
+        trigger_text: str,
+        fetch_legal: bool,
+    ) -> None:
+        consent = vault.load_config().gemini_review_consent
+        summary, gemini_cues = await asyncio.to_thread(
+            gemini_service.analyze_incident_audio,
+            audio if consent else None,  # no consent -> nothing leaves the device
+            mime,
+            trigger_reason,
+            trigger_text,
+        )
+        packet = None
+        if fetch_legal:
+            try:
+                packet = await generate_legal_packet(
+                    self._current_gps.lat, self._current_gps.lon, self._current_gps.jurisdiction
+                )
+            except Exception:
+                packet = None
+
+        rec = vault.get_incident(inc_id)
+        if not rec:
+            return
+        rec.transcript_summary = summary
+        # Keep live cues already sealed; add Gemini's cues that aren't duplicates.
+        existing = {c.text.strip().lower() for c in rec.transcript_cues}
+        for cue in gemini_cues:
+            if cue.text.strip().lower() not in existing:
+                rec.transcript_cues.append(cue)
+        if packet:
+            rec.legal_packet = packet
+        saved = vault.save_incident(rec)
+        asyncio.create_task(vault.sync_to_cloud(saved))
+        if hardware_manager._broadcaster:
+            try:
+                await hardware_manager._broadcaster({"type": "incident_updated", "incident": saved.model_dump()})
+            except Exception:
+                pass
 
     async def return_to_standby(self, source: str = "gateway") -> Optional[IncidentRecord]:
         await hardware_manager.set_state(AlertState.STANDBY, source=source)
@@ -312,8 +394,30 @@ class AudioVideoBridge:
             if closed:
                 closed.status = "SECURED"
                 vault.save_incident(closed)
+        # Seal any orphaned "recording" incidents (e.g. left over from a restart).
+        for rec in vault.list_incidents():
+            if rec.status == "ACTIVE_RECORDING" and (not closed or rec.id != closed.id):
+                rec.status = "SECURED"
+                vault.save_incident(rec)
         self._active_incident_id = None
         return closed
+
+    async def reanalyze_incident(self, incident_id: str) -> Optional[IncidentRecord]:
+        """Run Gemini transcription on a stored recording (only with consent)."""
+        rec = vault.get_incident(incident_id)
+        if not rec or not vault.load_config().gemini_review_consent:
+            return rec
+        fname = rec.audio_file or rec.video_file
+        data = vault.read_media_bytes(fname) if fname else None
+        mime = "audio/webm" if fname and fname.endswith(".webm") else "audio/wav"
+        summary, cues = await asyncio.to_thread(
+            gemini_service.analyze_incident_audio, data, mime, rec.trigger_reason, rec.matched_cue
+        )
+        existing = {c.text.strip().lower() for c in rec.transcript_cues}
+        rec.transcript_summary = summary
+        rec.transcript_cues.extend(c for c in cues if c.text.strip().lower() not in existing)
+        rec.extra = {**rec.extra, "gemini_reviewed_at": utc_now_iso()}
+        return vault.save_incident(rec)
 
     async def attach_incident_media(
         self,
@@ -332,8 +436,9 @@ class AudioVideoBridge:
         else:
             rec.audio_file = stored_name
             rec.audio_sha256 = digest
-        vault.save_incident(rec)
-        asyncio.create_task(vault.sync_to_supabase(rec))
+        saved = vault.save_incident(rec)
+        if saved.status == "SECURED":
+            asyncio.create_task(vault.sync_to_cloud(saved))
         return rec
 
     def start_optional_local_devices(self) -> None:

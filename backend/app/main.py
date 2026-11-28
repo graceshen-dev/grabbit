@@ -13,6 +13,8 @@ from .config import settings
 from .gemini_service import gemini_service
 from .hardware_sync import hardware_manager
 from .models import AlertState, TriggerConfig
+from .firebase_store import firebase_status
+from .geocode import reverse_geocode
 from .vault import vault
 from .webrouter_legal import generate_legal_packet
 
@@ -115,15 +117,56 @@ async def health():
         "trigger_model": settings.grabbit_trigger_model,
         "analysis_model": settings.grabbit_analysis_model,
         "has_supabase": settings.has_supabase,
+        "firebase": firebase_status(),
         "incident_count": len(vault.list_incidents()),
     }
 
 
+@app.get("/api/gemini/check")
+async def gemini_check():
+    """Live connection test: pings each configured model and reports the real error, if any."""
+    import asyncio as _asyncio
+    from google import genai as _genai
+
+    if not settings.has_gemini_key:
+        return {"key_set": False, "message": "No GEMINI_API_KEY in .env (or it's still the placeholder)."}
+
+    client = _genai.Client(api_key=settings.gemini_api_key.strip())
+
+    def ping(model: str) -> dict:
+        try:
+            res = client.interactions.create(model=model, input="Reply with the single word OK.")
+            return {"model": model, "ok": True, "reply": (res.output_text or "").strip()[:40]}
+        except Exception as exc:  # surface the real reason (bad key, unknown model, quota...)
+            return {"model": model, "ok": False, "error": str(exc)[:300]}
+
+    def available() -> list[str]:
+        try:
+            return sorted(
+                m.name.replace("models/", "")
+                for m in client.models.list()
+                if "gemini" in (m.name or "")
+            )[:40]
+        except Exception as exc:
+            return [f"(couldn't list models: {str(exc)[:160]})"]
+
+    trigger, analysis, models = await _asyncio.gather(
+        _asyncio.to_thread(ping, settings.grabbit_trigger_model),
+        _asyncio.to_thread(ping, settings.grabbit_analysis_model),
+        _asyncio.to_thread(available),
+    )
+    return {"key_set": True, "trigger_model": trigger, "analysis_model": analysis, "available_models": models}
+
+
 @app.get("/api/state")
 async def get_full_state():
+    if bridge.current_place is None:
+        gps = bridge.current_gps
+        bridge.current_place = await reverse_geocode(gps.lat, gps.lon)
     return {
         "hardware": hardware_manager.status,
         "gps": bridge.current_gps,
+        "place": bridge.current_place,
         "standby_buffer": bridge.get_buffer_status(),
         "trigger_config": vault.load_config(),
         "active_incident_id": bridge.active_incident_id,
@@ -223,8 +266,11 @@ async def update_sensors(req: SensorsRequest):
 
 @app.post("/api/gps")
 async def update_gps(req: GpsRequest):
-    point = bridge.update_gps(req.lat, req.lon, req.accuracy_m, req.jurisdiction)
-    await ws_hub.broadcast({"type": "gps_update", "gps": point.model_dump()})
+    place = await reverse_geocode(req.lat, req.lon)
+    jurisdiction = req.jurisdiction or (place or {}).get("jurisdiction", "")
+    point = bridge.update_gps(req.lat, req.lon, req.accuracy_m, jurisdiction)
+    bridge.current_place = place
+    await ws_hub.broadcast({"type": "gps_update", "gps": point.model_dump(), "place": place})
     return point
 
 
@@ -341,6 +387,14 @@ async def upload_incident_media(
         raise HTTPException(status_code=404, detail="Incident not found")
     await ws_hub.broadcast({"type": "incident_updated", "incident": updated.model_dump()})
     return updated
+
+
+@app.post("/api/incidents/{incident_id}/analyze")
+async def analyze_incident(incident_id: str):
+    rec = await bridge.reanalyze_incident(incident_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    return rec
 
 
 @app.get("/api/incidents/{incident_id}/verify")

@@ -36,6 +36,7 @@ export interface TriggerConfig {
   sensitivity: number;
   activity_context: string;
   auto_fetch_legal_packet: boolean;
+  gemini_review_consent?: boolean;
 }
 
 export interface TriggerEvaluation {
@@ -139,6 +140,10 @@ export interface IncidentRecord {
   dispatched_messages: DispatchedMessage[];
   legal_packet: LegalPacket | null;
   supabase_synced: boolean;
+  extra?: {
+    firebase?: { synced: boolean; synced_at?: string; storage_paths?: Record<string, string>; error?: string };
+    [key: string]: unknown;
+  };
 }
 
 export interface HashVerificationResult {
@@ -152,9 +157,21 @@ export interface HashVerificationResult {
   checked_at: string;
 }
 
+export interface PlaceInfo {
+  place_name: string;
+  street: string;
+  neighbourhood: string;
+  city: string;
+  region: string;
+  country: string;
+  jurisdiction: string;
+  display: string;
+}
+
 export interface AppSnapshot {
   hardware: HardwareStatus;
   gps: GpsPoint;
+  place?: PlaceInfo | null;
   standby_buffer: StandbyBufferStatus;
   trigger_config: TriggerConfig;
   active_incident_id: string | null;

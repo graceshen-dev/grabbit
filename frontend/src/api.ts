@@ -80,10 +80,10 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  updateGps: (lat: number, lon: number, jurisdiction = "") =>
+  updateGps: (lat: number, lon: number, jurisdiction = "", accuracy_m = 6.5) =>
     jsonReq<GpsPoint>("/api/gps", {
       method: "POST",
-      body: JSON.stringify({ lat, lon, accuracy_m: 6.5, jurisdiction }),
+      body: JSON.stringify({ lat, lon, accuracy_m, jurisdiction }),
     }),
 
   simulateCue: (utterance: string) =>
@@ -143,6 +143,9 @@ export const api = {
 
   verifyIncident: (id: string) =>
     jsonReq<HashVerificationResult>(`/api/incidents/${id}/verify`),
+
+  analyzeIncident: (id: string) =>
+    jsonReq<IncidentRecord>(`/api/incidents/${id}/analyze`, { method: "POST" }),
 
   refreshLegalPacket: (id: string) =>
     jsonReq<IncidentRecord>(`/api/incidents/${id}/legal-packet`, { method: "POST" }),

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal, Optional
@@ -44,11 +46,67 @@ class ConnectionHub:
 ws_hub = ConnectionHub()
 
 
+async def _supervise_ble_bridge(stop: asyncio.Event) -> None:
+    """Keep `python -m app.ble_bridge` running; restart it if it exits or crashes."""
+    import sys
+
+    backend_dir = Path(__file__).resolve().parents[1]
+    delay = 2.0
+    crashes = 0
+    while not stop.is_set():
+        hardware_manager.status.ble_state = "starting"
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable, "-m", "app.ble_bridge", cwd=str(backend_dir),
+            env={**os.environ, "GRABBIT_BLE_NAME": settings.ble_device_name},
+        )
+        _ble_proc["proc"] = proc
+        stopper = asyncio.create_task(stop.wait())
+        waiter = asyncio.create_task(proc.wait())
+        await asyncio.wait({stopper, waiter}, return_when=asyncio.FIRST_COMPLETED)
+        if stop.is_set():
+            if proc.returncode is None:
+                proc.terminate()
+                try:
+                    await asyncio.wait_for(proc.wait(), 3)
+                except asyncio.TimeoutError:
+                    proc.kill()
+            break
+        stopper.cancel()
+        code = proc.returncode
+        killed_by_macos = code in (-6, 134)  # SIGABRT: process not allowed to use Bluetooth
+        crashes = crashes + 1 if killed_by_macos else 0
+        if crashes >= 2:
+            hardware_manager.status.ble_state = "error"
+            hardware_manager.status.ble_error = BLE_PERMISSION_HELP
+            await ws_hub.broadcast({"type": "hardware_status", "hardware": hardware_manager.status.model_dump()})
+            return  # stop retrying; the user can run the bridge from Terminal instead
+        hardware_manager.status.ble_state = "error"
+        hardware_manager.status.ble_error = f"Bluetooth bridge exited ({code}); restarting."
+        await ws_hub.broadcast({"type": "hardware_status", "hardware": hardware_manager.status.model_dump()})
+        await asyncio.sleep(delay)
+        delay = min(delay * 2, 30.0)
+
+
+_ble_proc: dict = {}
+BLE_PERMISSION_HELP = (
+    "macOS won't let this app use Bluetooth. Double-click 'Start Clip Bluetooth.command' in the "
+    "grabbit folder (opens Terminal) and click Allow when asked."
+)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     hardware_manager.set_broadcaster(ws_hub.broadcast)
     bridge.start_optional_local_devices()
+    stop = asyncio.Event()
+    ble_task = asyncio.create_task(_supervise_ble_bridge(stop)) if settings.ble_enabled else None
     yield
+    stop.set()
+    if ble_task:
+        try:
+            await asyncio.wait_for(ble_task, 5)
+        except Exception:
+            pass
 
 
 app = FastAPI(
@@ -191,6 +249,29 @@ async def configure_esp32(req: Esp32ConfigRequest):
     return await hardware_manager.configure_esp32_url(req.esp32_base_url)
 
 
+class BleStatusRequest(BaseModel):
+    state: Literal["off", "starting", "scanning", "connecting", "connected", "error"]
+    device: str = ""
+    error: str = ""
+    last_packet: str = ""
+
+
+@app.post("/api/ble/status")
+async def ble_status(req: BleStatusRequest):
+    st = hardware_manager.status
+    changed = (st.ble_state, st.ble_last_packet) != (req.state, req.last_packet or st.ble_last_packet)
+    st.ble_state = req.state
+    st.ble_device = req.device or st.ble_device
+    st.ble_error = req.error if req.state == "error" else ""
+    if req.last_packet:
+        st.ble_last_packet = req.last_packet
+    st.esp32_connected = req.state == "connected"
+    st.esp32_mode = "PHYSICAL" if req.state == "connected" else ("PHYSICAL" if st.esp32_base_url else "DIGITAL_TWIN")
+    if changed:
+        await ws_hub.broadcast({"type": "hardware_status", "hardware": st.model_dump()})
+    return st
+
+
 @app.post("/api/hardware/esp32-event")
 async def esp32_event(req: Esp32EventRequest):
     normalized_mode = (req.mode or "").strip().lower().replace("_", "-")
@@ -213,7 +294,9 @@ async def esp32_event(req: Esp32EventRequest):
         if hardware_manager.status.state != AlertState.HIGH_ALERT:
             inc = await bridge.activate_high_alert(
                 trigger_source=req.source,
-                trigger_reason="ESP32 High Alert trigger",
+                trigger_reason=(
+                    "Panic button held on the clip" if "panic" in req.source else "High alert from the clip"
+                ),
                 matched_cue="ESP32_HIGH_ALERT",
                 confidence=1.0,
             )

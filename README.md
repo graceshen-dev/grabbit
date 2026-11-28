@@ -140,3 +140,14 @@ Verify the API endpoints, ephemeral buffer rules, SHA-256 manifest generation, a
 cd backend
 .\.venv\Scripts\python.exe -m pytest tests\test_api.py -v
 ~~~
+
+---
+
+## SafetyClip over Bluetooth (`hardware/main`)
+
+The ESP32 firmware in `hardware/main/` advertises as **`SafetyClip`** over Bluetooth LE (UUIDs in `hardware/main/config.h`).
+
+- **Clip → app:** button presses notify a 4-byte packet `[mode, stealth, source, seq]` (mode 0 stealth · 1 standby · 2 high alert; source 1 mode button · 2 panic button). Hold the panic button 1.5 s for High Alert, 3 s to cancel; tap the mode button to toggle stealth.
+- **App → clip:** triggering, stopping, or toggling stealth in the app writes the matching mode byte, so the clip's LEDs stay in sync.
+
+The backend starts `backend/app/ble_bridge.py` automatically and the app shows the link under **Settings → Clip hardware** (and the Bluetooth icon in the header). If macOS blocks Bluetooth for the process running the backend, double-click **`Start Clip Bluetooth.command`** in the repo root (it opens Terminal) and click **Allow** when asked. To turn the bridge off, set `BLE_ENABLED=false` in `.env`.

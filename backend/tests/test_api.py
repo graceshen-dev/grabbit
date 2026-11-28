@@ -159,3 +159,38 @@ def test_resources_from_hits_extracts_real_phone_and_kind():
     assert res[0].kind == "support_centre"
     assert res[0].phone == "519-741-8633"
     assert res[0].name == "Sexual Assault Support Centre"
+
+
+def test_ble_packet_parsing_and_mapping():
+    from app.ble_bridge import desired_clip_mode, packet_to_event, parse_packet
+
+    # [mode, stealth, source, seq] per hardware/main/ble.h
+    alert = parse_packet(bytes([2, 0, 2, 7]))
+    assert alert["mode_name"] == "high_alert" and alert["source_name"] == "panic_button" and alert["seq"] == 7
+    assert packet_to_event(alert) == {"mode": "high-alert", "source": "esp32_ble_panic"}
+
+    # holding panic 3s during an alert while in stealth -> back to STEALTH (mode 0, stealth 1)
+    cancel = parse_packet(bytes([0, 1, 2, 8]))
+    assert packet_to_event(cancel) == {"state": "STANDBY", "stealth": True, "source": "esp32_ble_panic"}
+
+    # short press on mode button -> standby, stealth off
+    assert packet_to_event(parse_packet(bytes([1, 0, 1, 9]))) == {"state": "STANDBY", "stealth": False, "source": "esp32_ble"}
+
+    assert parse_packet(bytes([5, 0, 0, 0])) is None
+    assert parse_packet(bytes([1, 0])) is None
+
+    assert desired_clip_mode({"state": "HIGH_ALERT", "stealth_mode": True}) == 2
+    assert desired_clip_mode({"state": "STANDBY", "stealth_mode": True}) == 0
+    assert desired_clip_mode({"state": "STANDBY", "stealth_mode": False}) == 1
+
+
+def test_esp32_ble_panic_event_creates_incident(tmp_path, monkeypatch):
+    _isolate_vault(tmp_path, monkeypatch)
+    client = TestClient(app)
+    res = client.post("/api/hardware/esp32-event", json={"mode": "high-alert", "source": "esp32_ble_panic"})
+    assert res.status_code == 200 and res.json()["state"] == "HIGH_ALERT"
+    incs = client.get("/api/incidents").json()
+    assert incs[0]["trigger_source"] == "esp32_ble_panic"
+    assert incs[0]["trigger_reason"] == "Panic button held on the clip"
+    res = client.post("/api/hardware/esp32-event", json={"state": "STANDBY", "stealth": True, "source": "esp32_ble_panic"})
+    assert res.json()["state"] == "STANDBY" and res.json()["stealth_mode"] is True

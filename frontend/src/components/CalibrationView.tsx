@@ -21,6 +21,7 @@ const CONTEXT_OPTIONS = [
 export const CalibrationView: React.FC<Props> = ({ config, nearMisses, onRefresh }) => {
   const [newPhrase, setNewPhrase] = useState("");
   const [newExclusion, setNewExclusion] = useState("");
+  const [newContact, setNewContact] = useState("");
   const [report, setReport] = useState<CalibrationReport | null>(null);
   const [running, setRunning] = useState(false);
 
@@ -41,6 +42,16 @@ export const CalibrationView: React.FC<Props> = ({ config, nearMisses, onRefresh
     if (!clean || config.excluded_phrases.includes(clean)) return;
     setNewExclusion("");
     await saveConfig({ ...config, excluded_phrases: [...config.excluded_phrases, clean] });
+  };
+
+  const addContact = async () => {
+    const clean = newContact.trim();
+    if (!clean || config.emergency_contacts.includes(clean)) return;
+    setNewContact("");
+    await saveConfig({
+      ...config,
+      emergency_contacts: [...config.emergency_contacts, clean],
+    });
   };
 
   const runCalibration = async () => {
@@ -202,6 +213,48 @@ export const CalibrationView: React.FC<Props> = ({ config, nearMisses, onRefresh
               </span>
             ))}
           </div>
+        </div>
+      </section>
+
+      <section className="card" aria-labelledby="contacts-title">
+        <h3 className="card-title" id="contacts-title" style={{ marginBottom: 4 }}>Trusted contacts</h3>
+        <p className="hint-text" style={{ marginBottom: 12 }}>Texted your location when an alert starts.</p>
+
+        <form
+          className="inline-form"
+          style={{ marginBottom: 10 }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            addContact();
+          }}
+        >
+          <label htmlFor="contact-input" className="sr-only">Contact name or phone</label>
+          <input
+            id="contact-input"
+            className="input"
+            placeholder="Name or phone number…"
+            value={newContact}
+            onChange={(e) => setNewContact(e.target.value)}
+          />
+          <button type="submit" className="btn btn-primary btn-sm">
+            <Plus size={16} /> Add
+          </button>
+        </form>
+        <div className="chip-wrap">
+          {config.emergency_contacts.map((c) => (
+            <span className="chip" key={c}>
+              {c}
+              <RemoveBtn
+                label={c}
+                onClick={() =>
+                  saveConfig({
+                    ...config,
+                    emergency_contacts: config.emergency_contacts.filter((item) => item !== c),
+                  })
+                }
+              />
+            </span>
+          ))}
         </div>
       </section>
 

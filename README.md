@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="https://giphy.com" alt="Judy Hopps with Carrot Pen" width="220" />
+
 # GRABBIT
 
 **Discreet Wearable Evidence Logger and Legal Companion**
@@ -27,11 +29,11 @@ Most personal safety devices focus solely on live SOS alerts or physical deterre
 ~~~text
 +-----------------------------------------------------------------------------+
 
-|                        1. WEARABLE & HARDWARE LAYER                         |
+| 1. WEARABLE & HARDWARE LAYER                                                |
 |                                                                             |
-|   [ Hair Claw Clip + Wireless Mic ]  --->  [ USB-C Dock / Edge Gateway ]    |
+|  [ Hair Claw Clip + Wireless Mic ] ---> [ USB-C Dock / Edge Gateway ]       |
 |                                                                             |
-|   [ ESP32 Breadboard Hub ] <=== BLE / HTTP ===> [ Companion Web App ]       |
+|  [ ESP32 Breadboard Hub ] <=== BLE / HTTP ===> [ Companion Web App ]        |
 |    |-- Tactile Push Button (GPIO 13)                                        |
 |    |-- Green/Red RGB Status LED (GPIO 25/26/27 + Stealth Mode)              |
 |    +-- Coin Vibration Motor (GPIO 14)                                       |
@@ -40,20 +42,20 @@ Most personal safety devices focus solely on live SOS alerts or physical deterre
                                       v
 +-----------------------------------------------------------------------------+
 
-|                     2. EDGE AI & CLOUD INTELLIGENCE LAYER                   |
+| 2. EDGE AI & CLOUD INTELLIGENCE LAYER                                       |
 |                                                                             |
-|   [ Edge Impulse (Local) ]  ---> Detects screams, gunshots, and impacts     |
-|   [ Gemini Role 1 ]         ---> Evaluates safe-words & non-consent cues    |
-|   [ Gemini Role 2 ]         ---> Tunes sensitivity via near-miss logs       |
-|   [ Nimble WebRouter ]      ---> Pulls GPS-specific laws & SANE resources   |
+|  [ Edge Impulse (Local) ]  ---> Detects screams, gunshots, and impacts      |
+|  [ Gemini Role 1 ]         ---> Evaluates safe-words & non-consent cues     |
+|  [ Gemini Role 2 ]         ---> Tunes sensitivity via near-miss logs        |
+|  [ Nimble WebRouter ]      ---> Pulls GPS-specific laws & SANE resources    |
 +-----------------------------------------------------------------------------+
                                       |
                                       v
 +-----------------------------------------------------------------------------+
 
-|                        3. TAMPER-RESISTANT EVIDENCE VAULT                   |
+| 3. TAMPER-RESISTANT EVIDENCE VAULT                                          |
 |                                                                             |
-|   [ Synchronized Audio/Video ] + [ GPS Trail ] + [ SHA-256 Manifests ]      |
+|  [ Synchronized Audio/Video ] + [ GPS Trail ] + [ SHA-256 Manifests ]       |
 +-----------------------------------------------------------------------------+
 ~~~
 

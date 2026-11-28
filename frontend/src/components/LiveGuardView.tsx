@@ -104,6 +104,11 @@ const INSTANT_DISTRESS = new RegExp(
     "\\byou'?re hurting me\\b",
     "\\bi don'?t (want|consent)\\b",
     "\\bcall (the )?(police|911|cops)\\b",
+    "\\bi (don'?t|do not) feel safe\\b",
+    "\\b(keeps?|stop|quit) grabbing\\b",
+    "\\bgrabbing (me\\b|my (arm|wrist|hand|hair|neck|leg|waist|shoulder|body|chest|butt))",
+    "\\bwhere are you taking me\\b",
+    "\\bi'?m scared\\b",
   ].join("|"),
   "i"
 );

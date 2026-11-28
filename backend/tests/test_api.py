@@ -217,3 +217,34 @@ def test_buzzer_is_gone(tmp_path, monkeypatch):
     assert client.post("/api/hardware/buzz").status_code in (404, 405)
     hw = client.get("/api/hardware/status").json()
     assert not {"vibrating", "haptic_active", "haptic_pulse_count"} & hw.keys()
+
+
+def test_one_alert_at_a_time_and_late_triggers_are_dropped(tmp_path, monkeypatch):
+    import asyncio
+    from app.gemini_service import gemini_service
+
+    _isolate_vault(tmp_path, monkeypatch)
+    client = TestClient(app)
+
+    # Several detectors firing at once (speech, audio chunk, scream model) -> one incident.
+    async def burst():
+        return await asyncio.gather(
+            *[bridge.activate_high_alert("gemini_voice_cue", "Heard help me", "help me") for _ in range(4)]
+        )
+
+    incs = asyncio.run(burst())
+    assert len({i.id for i in incs}) == 1
+    assert len(client.get("/api/incidents").json()) == 1
+    client.post("/api/hardware/standby")
+
+    # A slow check that finishes after the wearer pressed "I'm safe" must not re-trigger.
+    real_eval = gemini_service.evaluate_text_cue
+
+    def slow_eval(text, config):
+        bridge._alert_epoch += 1  # an alert ended while this check was in flight
+        return real_eval(text, config)
+
+    monkeypatch.setattr(gemini_service, "evaluate_text_cue", slow_eval)
+    res = client.post("/api/audio/simulate-cue", json={"utterance": "help me"}).json()
+    assert hardware_manager.status.state == AlertState.STANDBY
+    assert len(client.get("/api/incidents").json()) == 1

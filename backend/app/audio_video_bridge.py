@@ -68,6 +68,11 @@ class AudioVideoBridge:
             jurisdiction=settings.default_jurisdiction,
         )
         self._active_incident_id: Optional[str] = None
+        # Bumped whenever an alert starts or ends. A slow evaluation that began in an
+        # older epoch (e.g. Gemini took 10 s) must not open a second incident or
+        # re-trigger right after the wearer pressed "I'm safe".
+        self._alert_epoch = 0
+        self._alert_lock = asyncio.Lock()
         self.current_place: Optional[dict] = None
         self._local_capture_task: Optional[asyncio.Task] = None
 
@@ -144,6 +149,7 @@ class AudioVideoBridge:
             self._last_eval = eval_res
             return eval_res, inc
 
+        epoch = self._alert_epoch
         evaluation = await asyncio.to_thread(
             gemini_service.evaluate_audio_chunk,
             audio_bytes,
@@ -154,6 +160,8 @@ class AudioVideoBridge:
         self._last_eval = evaluation
 
         if evaluation.triggered:
+            if epoch != self._alert_epoch:
+                return evaluation, self._active_incident()  # stale: an alert started/ended meanwhile
             incident = await self.activate_high_alert(
                 trigger_source="gemini_voice_cue",
                 trigger_reason=evaluation.rationale,
@@ -207,6 +215,7 @@ class AudioVideoBridge:
             )
         self._last_checked_at = utc_now_iso()
 
+        epoch = self._alert_epoch
         evaluation = await asyncio.to_thread(gemini_service.evaluate_text_cue, utterance, config)
         self._last_eval = evaluation
 
@@ -220,6 +229,8 @@ class AudioVideoBridge:
             return evaluation, inc
 
         if evaluation.triggered:
+            if epoch != self._alert_epoch:
+                return evaluation, self._active_incident()  # stale: an alert started/ended meanwhile
             incident = await self.activate_high_alert(
                 trigger_source="gemini_voice_cue",
                 trigger_reason=evaluation.rationale,
@@ -248,6 +259,23 @@ class AudioVideoBridge:
         trigger_reason: str,
         matched_cue: str = "",
         confidence: float = 1.0,
+    ) -> IncidentRecord:
+        async with self._alert_lock:
+            existing = self._active_incident()
+            if existing and hardware_manager.status.state == AlertState.HIGH_ALERT:
+                return existing  # one alert at a time; never split an event into many records
+            self._alert_epoch += 1
+            return await self._start_incident(trigger_source, trigger_reason, matched_cue, confidence)
+
+    def _active_incident(self) -> Optional[IncidentRecord]:
+        return vault.get_incident(self._active_incident_id) if self._active_incident_id else None
+
+    async def _start_incident(
+        self,
+        trigger_source: str,
+        trigger_reason: str,
+        matched_cue: str,
+        confidence: float,
     ) -> IncidentRecord:
         await hardware_manager.set_state(AlertState.HIGH_ALERT, source=trigger_source)
         config = vault.load_config()
@@ -387,6 +415,9 @@ class AudioVideoBridge:
                 pass
 
     async def return_to_standby(self, source: str = "gateway") -> Optional[IncidentRecord]:
+        self._alert_epoch += 1
+        # Drop buffered speech so an old "help me" can't seed the next incident.
+        self._standby_chunks.clear()
         await hardware_manager.set_state(AlertState.STANDBY, source=source)
         closed = None
         if self._active_incident_id:

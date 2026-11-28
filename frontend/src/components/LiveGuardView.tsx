@@ -305,26 +305,36 @@ export const LiveGuardView: React.FC<Props> = ({
     setInterimText("");
   }, []);
 
+  // `show`: add a line to the "Heard" feed. Instant (mid-sentence) checks don't,
+  // so one utterance appears once, as its final wording.
   const evaluateLiveTranscript = useCallback(
-    async (text: string, urgent = false) => {
+    async (text: string, { urgent = false, show = true } = {}) => {
       const clean = text.trim();
       if (!clean) return;
       const ts = Date.now();
-      if (!urgent && ts - lastTriggerCheckMsRef.current < 1200) return;
-      lastTriggerCheckMsRef.current = ts;
-
+      const id = `${ts}-${Math.random().toString(36).slice(2, 6)}`;
       latestTranscriptRef.current = clean;
-      try {
-        const res = await api.simulateCue(clean);
+      if (show) {
+        // Show what was heard right away; the trigger badge fills in when the check returns.
         setTranscriptFeed((prev) => [
           ...prev.slice(-24),
           {
-            id: `${ts}`,
+            id,
             time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
             text: clean,
-            triggered: res.evaluation.triggered,
+            triggered: INSTANT_DISTRESS.test(clean.toLowerCase()),
           },
         ]);
+      }
+      if (!urgent && ts - lastTriggerCheckMsRef.current < 1200) return;
+      lastTriggerCheckMsRef.current = ts;
+      try {
+        const res = await api.simulateCue(clean);
+        if (show) {
+          setTranscriptFeed((prev) =>
+            prev.map((t) => (t.id === id ? { ...t, triggered: t.triggered || res.evaluation.triggered } : t))
+          );
+        }
         await onRefresh();
       } catch {
         // ignore network hiccup
@@ -355,7 +365,7 @@ export const LiveGuardView: React.FC<Props> = ({
           setInterimText("");
           const alreadyFired = instantFiredRef.current;
           instantFiredRef.current = false;
-          evaluateLiveTranscript(chunk, alreadyFired);
+          evaluateLiveTranscript(chunk, { urgent: alreadyFired });
         } else {
           interim += chunk;
         }
@@ -368,20 +378,24 @@ export const LiveGuardView: React.FC<Props> = ({
         // Fire once per utterance as soon as the phrase appears mid-sentence.
         if (instantHit && !instantFiredRef.current) {
           instantFiredRef.current = true;
-          evaluateLiveTranscript(interim, true);
+          evaluateLiveTranscript(interim, { urgent: true, show: false });
         }
       }
     };
 
     rec.onerror = () => {};
     rec.onend = () => {
-      if (armedRef.current) {
+      // Chrome stops recognition every so often; restart after a short pause so
+      // back-to-back restarts don't collide and drop words.
+      if (!armedRef.current) return;
+      window.setTimeout(() => {
+        if (!armedRef.current || recognitionRef.current !== rec) return;
         try {
           rec.start();
         } catch {
           // ignore restart collision
         }
-      }
+      }, 150);
     };
 
     try {
@@ -529,7 +543,12 @@ export const LiveGuardView: React.FC<Props> = ({
             const hint = latestTranscriptRef.current;
             latestTranscriptRef.current = "";
             const res = await api.uploadStandbyAudio(blob, hint);
-            if (res.evaluation.transcript_snippet && !res.evaluation.transcript_snippet.startsWith("[") && res.evaluation.transcript_snippet !== hint) {
+            if (
+              !recognitionRef.current &&
+              res.evaluation.transcript_snippet &&
+              !res.evaluation.transcript_snippet.startsWith("[") &&
+              res.evaluation.transcript_snippet !== hint
+            ) {
               setTranscriptFeed((prev) => [
                 ...prev.slice(-24),
                 {

@@ -5,6 +5,7 @@ import type {
   HardwareStatus,
   HashVerificationResult,
   IncidentRecord,
+  LegalPacket,
   NearMissLog,
   StandbyBufferStatus,
   TriggerConfig,
@@ -143,6 +144,9 @@ export const api = {
 
   verifyIncident: (id: string) =>
     jsonReq<HashVerificationResult>(`/api/incidents/${id}/verify`),
+
+  getNearbySupport: (refresh = false) =>
+    jsonReq<LegalPacket>(`/api/legal/nearby${refresh ? "?refresh=true" : ""}`),
 
   analyzeIncident: (id: string) =>
     jsonReq<IncidentRecord>(`/api/incidents/${id}/analyze`, { method: "POST" }),

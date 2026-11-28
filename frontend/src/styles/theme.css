@@ -836,3 +836,25 @@ button.chip:hover { border-color: var(--ink-3); }
 .media-veil-title { font-weight: 600; font-size: 0.92rem; }
 .media-veil-sub { font-size: 0.78rem; opacity: 0.7; }
 .quote-text { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* Local resources (WebRouter) ---------------------------------------------- */
+.res-list { display: flex; flex-direction: column; }
+.res-item { display: flex; gap: 10px; align-items: flex-start; padding: 11px 0; }
+.res-item + .res-item { border-top: 1px solid var(--line); }
+.res-icon { width: 32px; height: 32px; flex-shrink: 0; border-radius: 10px; display: grid; place-items: center; background: var(--orchid-tint); color: var(--berry-deep); }
+.res-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.res-kind { font-size: 0.66rem; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; color: var(--ink-3); }
+.res-name { font-size: 0.88rem; font-weight: 600; line-height: 1.3; }
+.res-addr { font-size: 0.76rem; color: var(--ink-2); margin-top: 1px; }
+.res-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex-shrink: 0; }
+.res-call {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 5px 10px; border-radius: 999px;
+  background: var(--coffee); color: #fff;
+  font-size: 0.74rem; font-weight: 600; text-decoration: none; white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.res-call:hover { background: var(--coffee-soft); }
+.res-link { color: var(--ink-3); display: inline-flex; padding: 2px; }
+.res-link:hover { color: var(--berry-deep); }
+.source-note { font-size: 0.72rem; color: var(--ink-3); margin: 10px 0 0; line-height: 1.45; }

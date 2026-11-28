@@ -13,16 +13,19 @@ import {
   Mic,
   MicOff,
   Minimize2,
+  RefreshCw,
   Send,
   ShieldCheck,
   Vibrate,
 } from "lucide-react";
 import { api } from "../api";
 import { LocationMap } from "./LocationMap";
+import { ResourceList } from "./ResourceList";
 import type {
   GpsPoint,
   HardwareStatus,
   IncidentRecord,
+  LegalPacket,
   PlaceInfo,
   StandbyBufferStatus,
   TriggerConfig,
@@ -156,6 +159,12 @@ export const LiveGuardView: React.FC<Props> = ({
   // Live transcription feed
   const [interimText, setInterimText] = useState("");
   const [transcriptFeed, setTranscriptFeed] = useState<TranscriptEntry[]>([]);
+
+  // Nearby support (Nimble WebRouter), fetched when the Map tab opens
+  const [nearby, setNearby] = useState<LegalPacket | null>(null);
+  const [nearbyLoading, setNearbyLoading] = useState(false);
+  const [nearbyError, setNearbyError] = useState(false);
+  const nearbyKeyRef = useRef("");
 
   // Full-screen alert mode
   const [alertMinimized, setAlertMinimized] = useState(false);
@@ -701,6 +710,26 @@ export const LiveGuardView: React.FC<Props> = ({
   }, [hardware.stealth_mode]);
 
 
+  const loadNearby = useCallback(async (refresh = false) => {
+    setNearbyLoading(true);
+    setNearbyError(false);
+    try {
+      setNearby(await api.getNearbySupport(refresh));
+    } catch {
+      setNearbyError(true);
+    } finally {
+      setNearbyLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (section !== "map") return;
+    const key = `${gps.lat.toFixed(2)},${gps.lon.toFixed(2)}`;
+    if (nearbyKeyRef.current === key) return;
+    nearbyKeyRef.current = key;
+    loadNearby();
+  }, [section, gps.lat, gps.lon, loadNearby]);
+
   const handleManualTrigger = async () => {
     setBusy(true);
     try {
@@ -971,6 +1000,47 @@ export const LiveGuardView: React.FC<Props> = ({
             <p className="hint-text" style={{ marginTop: 8, fontSize: "0.78rem" }}>
               Location is blocked for this browser. Allow it in site settings, or open the app in Chrome.
             </p>
+          )}
+        </section>
+
+        <section className="card" aria-labelledby="nearby-title">
+          <div className="card-head" style={{ marginBottom: 4 }}>
+            <h3 className="card-title" id="nearby-title">Support near you</h3>
+            <button
+              className="btn btn-ghost btn-sm"
+              aria-label="Search again"
+              disabled={nearbyLoading}
+              onClick={() => loadNearby(true)}
+            >
+              <RefreshCw size={13} style={nearbyLoading ? { animation: "spin 0.9s linear infinite" } : undefined} />
+            </button>
+          </div>
+          {nearbyLoading && !nearby && <p className="hint-text">Looking up local services and rules…</p>}
+          {nearbyError && !nearby && <p className="hint-text">Couldn't search right now. Try again in a moment.</p>}
+          {nearby && (
+            <>
+              <ResourceList resources={nearby.local_resources ?? []} limit={4} />
+              {!!nearby.evidence_preservation_rules?.length && (
+                <details className="disclosure" style={{ borderTop: "1px solid var(--line)" }}>
+                  <summary>
+                    <span className="sum-icon"><ShieldCheck size={15} /></span>
+                    Keep evidence safe here
+                    <span className="chev" style={{ marginLeft: "auto" }}><ChevronDown size={16} /></span>
+                  </summary>
+                  <div className="disclosure-body">
+                    <ul className="step-list">
+                      {nearby.evidence_preservation_rules.map((r, i) => <li key={i}>{r}</li>)}
+                    </ul>
+                  </div>
+                </details>
+              )}
+              <p className="source-note">
+                {nearby.webrouter_provider.startsWith("Nimble WebRouter")
+                  ? `Found for ${nearby.jurisdiction} with Nimble WebRouter.`
+                  : "Built-in guide (live search unavailable)."}{" "}
+                Confirm details with each service.
+              </p>
+            </>
           )}
         </section>
 

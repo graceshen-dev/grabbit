@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import {
   AlertTriangle,
   EyeOff,
+  LifeBuoy,
   ArrowLeft,
   CheckCircle2,
   ChevronRight,
@@ -20,6 +21,7 @@ import {
   Video,
 } from "lucide-react";
 import { api } from "../api";
+import { ResourceList } from "./ResourceList";
 import type { HashVerificationResult, IncidentRecord, TriggerConfig } from "../types";
 
 interface Props {
@@ -398,6 +400,36 @@ export const EvidenceVaultView: React.FC<Props> = ({ incidents, selectedId, onSe
 
         {packet && (
           <>
+            {!!packet.local_resources?.length && (
+              <details className="disclosure" open>
+                <summary>
+                  <span className="sum-icon"><LifeBuoy size={15} /></span>
+                  Help near you
+                  <span className="sum-meta">{packet.local_resources.length}</span>
+                  <Chev />
+                </summary>
+                <div className="disclosure-body">
+                  <ResourceList resources={packet.local_resources} />
+                </div>
+              </details>
+            )}
+
+            {!!packet.evidence_preservation_rules?.length && (
+              <details className="disclosure">
+                <summary>
+                  <span className="sum-icon"><ShieldCheck size={15} /></span>
+                  Keep evidence safe
+                  <span className="sum-meta">{packet.jurisdiction.split(",").slice(-2).join(",").trim()}</span>
+                  <Chev />
+                </summary>
+                <div className="disclosure-body">
+                  <ul className="step-list">
+                    {packet.evidence_preservation_rules.map((r, idx) => <li key={idx}>{r}</li>)}
+                  </ul>
+                </div>
+              </details>
+            )}
+
             <details className="disclosure">
               <summary>
                 <span className="sum-icon"><PhoneCall size={15} /></span>
@@ -455,6 +487,11 @@ export const EvidenceVaultView: React.FC<Props> = ({ incidents, selectedId, onSe
                     ))}
                   </div>
                 )}
+                <p className="source-note">
+                  {packet.webrouter_provider.startsWith("Nimble WebRouter")
+                    ? `Found for ${packet.jurisdiction} with ${packet.webrouter_provider}${packet.synthesis_mode === "live_gemini" ? ", summarised by Gemini" : ""}. Always confirm with the service directly.`
+                    : "Built-in guide (live lookup unavailable). Always confirm with the service directly."}
+                </p>
                 <button
                   className="btn btn-ghost btn-sm"
                   style={{ marginTop: 8 }}

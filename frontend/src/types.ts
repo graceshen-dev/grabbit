@@ -102,7 +102,23 @@ export interface LegalResourceLink {
   title: string;
   url: string;
   snippet: string;
-  category: "recording_law" | "sane_hospital" | "crisis_hotline" | "evidence_guide";
+  category:
+    | "recording_law"
+    | "sane_hospital"
+    | "crisis_hotline"
+    | "evidence_guide"
+    | "evidence_preservation"
+    | "local_support"
+    | "reporting";
+}
+
+export interface LocalResource {
+  name: string;
+  kind: "crisis_line" | "treatment_centre" | "support_centre" | "police" | "legal_aid" | "other";
+  phone: string;
+  address: string;
+  url: string;
+  note: string;
 }
 
 export interface LegalPacket {
@@ -118,6 +134,9 @@ export interface LegalPacket {
   chain_of_custody_notes: string;
   extracted_sources: LegalResourceLink[];
   synthesis_mode: "live_gemini" | "offline_heuristic";
+  evidence_preservation_rules?: string[];
+  local_resources?: LocalResource[];
+  webrouter_queries?: string[];
 }
 
 export interface IncidentRecord {

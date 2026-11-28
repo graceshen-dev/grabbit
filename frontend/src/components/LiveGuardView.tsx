@@ -13,6 +13,7 @@ import {
   Mic,
   MicOff,
   Minimize2,
+  Phone,
   RefreshCw,
   Send,
   ShieldCheck,
@@ -50,6 +51,7 @@ interface Props {
   onRefresh: () => Promise<void>;
   onOpenVault: (incidentId?: string) => void;
   onNavigate: (section: GuardSection) => void;
+  onOpenContacts: () => void;
   onRequestLocation: () => void;
   onCaptureChange?: (state: { mic: boolean; camera: boolean }) => void;
 }
@@ -138,6 +140,7 @@ export const LiveGuardView: React.FC<Props> = ({
   onRefresh,
   onOpenVault,
   onNavigate,
+  onOpenContacts,
   onRequestLocation,
   onCaptureChange,
 }) => {
@@ -796,13 +799,16 @@ export const LiveGuardView: React.FC<Props> = ({
         )}
 
       {/* ---------------- HOME ---------------- */}
-      <div className="view" hidden={section !== "home"}>
+      <div className="view home-view" hidden={section !== "home"}>
         <div className="home-hero">
           <span className="home-state">
             <span className={`dot ${hardware.stealth_mode ? "stealth" : ""}`} />
             {hardware.stealth_mode ? "Stealth standby" : armed ? "Listening for your cue" : "Standby"}
           </span>
-          <div className="sos-wrap">
+          <div
+            className="sos-wrap"
+            style={armed ? { "--mic-ring-scale": 1 + 0.18 * Math.sqrt(micLevel / 100) } as React.CSSProperties : undefined}
+          >
             <button className="sos" onClick={handleManualTrigger} disabled={busy || isAlert} aria-label="Start high alert recording">
               Alert
               <small>tap to record</small>
@@ -820,6 +826,11 @@ export const LiveGuardView: React.FC<Props> = ({
             {place?.city ? <span className="home-where__city">, {place.city}</span> : null}
           </span>
           {!locLive && <span className="home-where__note">approx.</span>}
+        </button>
+
+        <button type="button" className="contacts-shortcut" onClick={onOpenContacts}>
+          <span className="contacts-shortcut-icon"><Phone size={16} aria-hidden="true" /></span>
+          Edit trusted contacts
         </button>
 
         <div className="control-list" role="group" aria-label="Protection settings">

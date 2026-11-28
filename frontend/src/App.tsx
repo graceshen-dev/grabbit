@@ -5,9 +5,10 @@ import { CalibrationView } from "./components/CalibrationView";
 import { EvidenceVaultView } from "./components/EvidenceVaultView";
 import { HardwarePanel } from "./components/HardwarePanel";
 import { LiveGuardView, type GpsStatus, type GuardSection } from "./components/LiveGuardView";
+import { TrustedContactsView } from "./components/TrustedContactsView";
 import type { AppSnapshot, IncidentRecord, NearMissLog, TriggerEvaluation } from "./types";
 
-type TabId = "home" | "listen" | "map" | "vault" | "settings";
+type TabId = "home" | "listen" | "map" | "vault" | "settings" | "contacts";
 
 const GUARD_TABS: TabId[] = ["home", "listen", "map"];
 
@@ -213,6 +214,7 @@ export const App: React.FC = () => {
                   setTab("vault");
                 }}
                 onNavigate={(s) => setTab(s)}
+                onOpenContacts={() => setTab("contacts")}
                 onRequestLocation={requestLocation}
                 onCaptureChange={setCapture}
               />
@@ -232,6 +234,10 @@ export const App: React.FC = () => {
                   onExit={() => setTab("home")}
                 />
               </div>
+            )}
+
+            {snapshot && tab === "contacts" && (
+              <TrustedContactsView config={snapshot.trigger_config} onRefresh={refreshAll} onBack={() => setTab("home")} />
             )}
 
             {snapshot && tab === "settings" && (

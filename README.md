@@ -1,6 +1,6 @@
 <div align="left">
 
-# 🐰🥕 GRABBIT
+# 🐰🥕 GRABBIT 🥕🐰
 
 **Discreet Wearable Evidence Logger and Legal Companion**
 
